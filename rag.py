@@ -1,0 +1,188 @@
+import os
+from dotenv import load_dotenv
+
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_community.vectorstores import Chroma
+
+from langchain_classic.chains.retrieval import create_retrieval_chain
+from langchain_classic.chains.combine_documents import create_stuff_documents_chain
+from langchain_core.prompts import ChatPromptTemplate
+
+
+load_dotenv()
+
+class PDFChatbot:
+    def __init__(self):
+        self.retrieval_chain = None
+    
+    def process_pdf(self, pdf_path):
+        # load pdf
+        loader = PyPDFLoader(pdf_path)
+
+        documents = loader.load()
+        # converts each page into a document object
+        # Each Document contains:
+        # Document(
+        # page_content="The actual text content of the page...",
+        # metadata={
+        #     "source": "manual.pdf",
+        #     "page": 1,
+        #     "page_number": 1
+        # }
+        # )
+
+        # Why is this necessary?
+        # Raw PDF files are complex (contain fonts, images, layouts, etc.). loader.load() simplifies this by:
+
+        # Extracting just the text you care about
+
+        # Organizing it by page for easier processing
+
+        # Creating a standard format that LangChain tools understand
+
+        # Without this step, you'd have to manually:
+
+        # Open the PDF file
+
+        # Parse the complex PDF structure
+
+        # Extract text page by page
+
+        # Track which text came from which page
+
+
+        #  Split into Chunks
+        splitter = RecursiveCharacterTextSplitter(
+            # Breaks the PDF into 500-character chunks
+            chunk_size = 500,
+            # 50 character overlap between chunks to maintain context at boundaries
+            chunk_overlap = 50
+        )
+
+        # This executes the actual splitting process.
+        chunks = splitter.split_documents(documents)
+
+        # Create embeddings
+        # embeddings = OpenAIEmbeddings(
+        #     model = "text-embedding-3-small"
+        # )
+        embeddings = HuggingFaceEmbeddings(
+            model_name="sentence-transformers/all-MiniLM-L6-v2"
+        )
+
+
+        # Store embeddings in ChromaDB
+        # Creates a searchable database of all chunks and their embeddings
+        # Saves to ./chroma_db folder so you don't have to reprocess next time
+        vectorstore = Chroma.from_documents(
+            documents = chunks,
+            embedding = embeddings,
+            persist_directory = "./chroma_db"
+        )
+
+        # Create retriever
+        # Creates a search tool that finds the top 3 most relevant chunks for any question.
+        retriever = vectorstore.as_retriever(
+            search_kwargs = {"k" : 3}
+        )
+
+        # OpenAI LLM
+        # Initialize GPT
+        llm = ChatOpenAI(
+            model = "gpt-4.1-mini",
+            temperature = 0
+        )
+
+        # Custom Prompt
+        # Defines how the LLM should answer questions using the retrieved PDF content.
+        prompt = ChatPromptTemplate.from_template(
+            """
+            You are a helpful PDF assistant.
+
+            Use only the provided context to answer the question.
+
+            Context:
+            {context}
+
+            Question:
+            {input}
+
+            Answer:
+            """
+        )
+        # Document Chain
+        # create_stuff_documents_chain() takes the retrieved document chunks,
+        # combines ("stuffs") them into the {context} placeholder,
+        # applies the prompt template,
+        # and sends everything to the LLM.
+        document_chain = create_stuff_documents_chain(
+            llm = llm,
+            prompt =prompt
+        )
+
+        # Retrieval Chain
+        # create_retrieval_chain() combines:
+        # 1. Retriever → finds relevant chunks from ChromaDB
+        # 2. Document Chain → sends chunks + question to the LLM
+        #
+        # This creates the complete RAG pipeline.
+        self.retrieval_chain = create_retrieval_chain(
+            retriever = retriever,
+            combine_docs_chain = document_chain
+        )
+        
+       
+    # Question Method - ask_question()
+    # Handles user questions about the uploaded PDF.
+    def ask_question(self, question):
+        if not self.retrieval_chain: # Check if PDF was processed
+            return "Please upload and process pdf first."
+        
+        # Run the complete RAG pipeline:
+        # 1. Retrieve the most relevant chunks from ChromaDB.
+        # 2. Insert those chunks into the prompt as context.
+        # 3. Send the prompt to GPT.
+        # 4. Return the generated answer.
+        response = self.retrieval_chain.invoke(
+            {
+                "input" : question
+            }
+        )
+
+        return response["answer"]
+    
+
+
+# What happens when you ask a question:
+#
+# 1. Verify that a PDF has already been processed.
+#
+# 2. The retriever searches ChromaDB and finds the
+#    3 most relevant chunks for the question.
+#
+# 3. The retrieved chunks are inserted into the
+#    prompt as the {context}.
+#
+# 4. The question is inserted into the prompt as
+#    the {input}.
+#
+# 5. GPT receives:
+#       - Retrieved context
+#       - User question
+#
+# 6. GPT generates an answer based on the PDF content.
+#
+# 7. The answer is returned through:
+#
+#       response["answer"]
+#
+# This process is called Retrieval-Augmented Generation (RAG).
+
+
+
+
+
+
