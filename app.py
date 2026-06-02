@@ -2,91 +2,126 @@ import warnings
 warnings.filterwarnings("ignore")
 
 import os
-os.environ["TRANSFORMERS_VERBOSITY"] = "error"  # Only show errors, not warnings
-
 import streamlit as st
-
 from rag import PDFChatbot
 
-
-st.set_page_config(
-    page_title= "AI PDF Chatbot",
-    page_icon= "📄"
+from database import (
+    create_chat_session,
+    save_message,
+    get_messages
 )
 
-st.title("📄 AI PDF Chatbot") 
+st.set_page_config(page_title="AI PDF Chatbot", page_icon="📄")
+
+os.environ["TRANSFORMERS_VERBOSITY"] = "error"
+os.makedirs("uploads", exist_ok=True)
+
+# ---------------- SESSION STATE INIT ----------------
+st.session_state.setdefault("messages", [])
+st.session_state.setdefault("chatbot", PDFChatbot())
+st.session_state.setdefault("current_pdf", None)
+st.session_state.setdefault("pdf_processed", False)
+
+if "chat_session_id" not in st.session_state:
+    st.session_state.chat_session_id = create_chat_session()
+# ----------------------------------------------------
+
+# Load chat history from database once
+if st.session_state.messages == []:
+
+    db_messages = get_messages(
+        st.session_state.chat_session_id
+    )
+
+    for msg in db_messages:
+        st.session_state.messages.append({
+            "role": msg.role,
+            "content": msg.content
+        })
+
+
+st.title("📄 AI PDF Chatbot")
 st.write("Upload a PDF and ask questions.")
 
+# Sidebar (NOW SAFE)
+with st.sidebar:
+    st.header("Questions Asked")
 
-# session state
-# What is Streamlit Session State?
-# Streamlit re-runs your script from top to bottom every time the user interacts with the app (clicks a button, types input, etc.). Without session state, all variables would reset each time.
-# Session state is like a persistent memory that survives between reruns.
-if "chatbot" not in st.session_state:
-    st.session_state.chatbot = PDFChatbot()
-    # What it does:
-    # Checks if there's already a chatbot object stored in the session
-
-    # If NOT, creates a new PDFChatbot() instance and stores it
-
-    # If YES, does nothing (keeps the existing chatbot)
-
-
-
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
+    for msg in st.session_state.messages:
+        if msg["role"] == "user":
+            st.write(f"• {msg['content']}")
 
 # PDF uploader
-uploaded_file = st.file_uploader(
-    "Upload PDF",
-    type="pdf"
-)
+uploaded_file = st.file_uploader("Upload PDF", type="pdf")
 
 # Process PDF
 if uploaded_file:
 
-    file_path = os.path.join("uploads", uploaded_file.name)
+    if uploaded_file.name != st.session_state.current_pdf:
+        st.session_state.current_pdf = uploaded_file.name
+        st.session_state.pdf_processed = False
+        st.session_state.messages = []
 
-    with open(file_path, "wb") as f:
-        f.write(uploaded_file.getbuffer())
+    if not st.session_state.pdf_processed:
 
-    with st.spinner("Processing PDF..."):
-        st.session_state.chatbot.process_pdf(file_path)
+        file_path = os.path.join("uploads", uploaded_file.name)
 
-    st.success("PDF processed successfully!")
+        with open(file_path, "wb") as f:
+            f.write(uploaded_file.getbuffer())
 
-# Display chat messages
+        with st.spinner("Processing PDF..."):
+            st.session_state.chatbot.process_pdf(file_path)
+
+        st.session_state.pdf_processed = True
+        st.success("PDF processed successfully!")
+
+# Chat history display
 for message in st.session_state.messages:
-
     with st.chat_message(message["role"]):
         st.write(message["content"])
 
-
 # Chat input
-question = st.chat_input("Ask a question about the PDF")
+question = st.chat_input(
+    "Ask a question about the PDF",
+    disabled=not st.session_state.pdf_processed
+)
 
 if question:
 
-    # Show user message
+    if not uploaded_file:
+        st.warning("Please upload a PDF first.")
+        st.stop()
+
     st.session_state.messages.append({
-        "role": "user",
-        "content": question
-    })
+    "role": "user",
+    "content": question
+})
+
+    save_message(
+        st.session_state.chat_session_id,
+        "user",
+        question
+    )
 
     with st.chat_message("user"):
         st.write(question)
 
-    # Generate answer
     with st.spinner("Thinking..."):
+        try:
+            answer = st.session_state.chatbot.ask_question(question)
+        except Exception as e:
+            answer = f"Error: {str(e)}"
 
-        answer = st.session_state.chatbot.ask_question(question)
-
-    # Show assistant message
     st.session_state.messages.append({
-        "role": "assistant",
-        "content": answer
-    })
+    "role": "assistant",
+    "content": answer
+})
+
+    save_message(
+        st.session_state.chat_session_id,
+        "assistant",
+        answer
+    )
 
     with st.chat_message("assistant"):
         st.write(answer)
