@@ -9,7 +9,10 @@ from langchain_community.vectorstores import Chroma
 
 from langchain_classic.chains.retrieval import create_retrieval_chain
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
-from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+
+from langchain_classic.chains.history_aware_retriever import ( create_history_aware_retriever)
+
 
 
 load_dotenv()
@@ -56,10 +59,10 @@ class PDFChatbot:
 
         #  Split into Chunks
         splitter = RecursiveCharacterTextSplitter(
-            # Breaks the PDF into 500-character chunks
-            chunk_size = 500,
+            # Breaks the PDF into 800-character chunks
+            chunk_size = 800,
             # 50 character overlap between chunks to maintain context at boundaries
-            chunk_overlap = 50
+            chunk_overlap = 150
         )
 
         # This executes the actual splitting process.
@@ -70,7 +73,8 @@ class PDFChatbot:
         #     model = "text-embedding-3-small"
         # )
         embeddings = HuggingFaceEmbeddings(
-            model_name="sentence-transformers/all-MiniLM-L6-v2"
+            # model_name="sentence-transformers/all-MiniLM-L6-v2"
+            model_name="sentence-transformers/all-mpnet-base-v2"
         )
 
 
@@ -86,9 +90,8 @@ class PDFChatbot:
         # Create retriever
         # Creates a search tool that finds the top 3 most relevant chunks for any question.
         retriever = vectorstore.as_retriever(
-            search_kwargs = {"k" : 3}
-        )
-
+            search_kwargs = {"k" : 3})
+        
         # OpenAI LLM
         # Initialize GPT
         llm = ChatOpenAI(
@@ -96,23 +99,53 @@ class PDFChatbot:
             temperature = 0
         )
 
+        contextualize_q_prompt = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            """
+            Given the chat history and the latest user question,
+            rewrite the question so it can be understood
+            without the chat history.
+
+            Do NOT answer the question.
+            """
+        ),
+        MessagesPlaceholder("chat_history"),
+        ("human", "{input}")
+    ]
+)
+
+
+        history_aware_retriever = create_history_aware_retriever(
+            llm,
+            retriever,
+            contextualize_q_prompt
+        )
+
         # Custom Prompt
         # Defines how the LLM should answer questions using the retrieved PDF content.
-        prompt = ChatPromptTemplate.from_template(
+        prompt = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
             """
-            You are a helpful PDF assistant.
+You are a strict PDF question answering assistant.
 
-            Use only the provided context to answer the question.
+RULES:
+- Use ONLY the provided context from the PDF.
+- NEVER use chat history to answer factual questions.
+- NEVER guess or assume information.
+- If the answer is not explicitly in the context, say:
+  "Not found in the PDF."
 
-            Context:
-            {context}
-
-            Question:
-            {input}
-
-            Answer:
-            """
-        )
+Context:
+{context}
+"""
+        ),
+        ("human", "{input}")
+    ]
+)
         # Document Chain
         # create_stuff_documents_chain() takes the retrieved document chunks,
         # combines ("stuffs") them into the {context} placeholder,
@@ -130,14 +163,14 @@ class PDFChatbot:
         #
         # This creates the complete RAG pipeline.
         self.retrieval_chain = create_retrieval_chain(
-            retriever = retriever,
+            retriever = history_aware_retriever,
             combine_docs_chain = document_chain
         )
         
        
     # Question Method - ask_question()
     # Handles user questions about the uploaded PDF.
-    def ask_question(self, question):
+    def ask_question(self, question, chat_history):
         if not self.retrieval_chain: # Check if PDF was processed
             return "Please upload and process pdf first."
         
@@ -148,7 +181,8 @@ class PDFChatbot:
         # 4. Return the generated answer.
         response = self.retrieval_chain.invoke(
             {
-                "input" : question
+                "input" : question,
+                "chat_history" : chat_history
             }
         )
 

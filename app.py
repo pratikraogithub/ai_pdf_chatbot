@@ -1,6 +1,9 @@
 import warnings
 warnings.filterwarnings("ignore")
 
+from transformers.utils import logging
+logging.set_verbosity_error()
+
 import os
 import streamlit as st
 from rag import PDFChatbot
@@ -9,6 +12,11 @@ from database import (
     create_chat_session,
     save_message,
     get_messages
+)
+
+from langchain_core.messages import (
+    HumanMessage,
+    AIMessage
 )
 
 st.set_page_config(page_title="AI PDF Chatbot", page_icon="📄")
@@ -107,8 +115,31 @@ if question:
         st.write(question)
 
     with st.spinner("Thinking..."):
+
+        history = []
+
+        for msg in st.session_state.messages:
+
+            if msg["role"] == "user":
+                history.append(
+                    HumanMessage(
+                        content=msg["content"]
+                    )
+                )
+
+            elif msg["role"] == "assistant":
+                history.append(
+                    AIMessage(
+                        content=msg["content"]
+                    )
+                )
+
         try:
-            answer = st.session_state.chatbot.ask_question(question)
+            answer = st.session_state.chatbot.ask_question(
+                question,
+                history
+            )
+
         except Exception as e:
             answer = f"Error: {str(e)}"
 
