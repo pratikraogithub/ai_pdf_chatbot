@@ -13,13 +13,34 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from langchain_classic.chains.history_aware_retriever import ( create_history_aware_retriever)
 
+# from langchain.memory import ConversationBufferMemory
+
+from langchain_core.runnables.history import RunnableWithMessageHistory
+from langchain_core.chat_history import BaseChatMessageHistory, InMemoryChatMessageHistory
+from langchain_core.messages import BaseMessage
+
+
+
+
 
 
 load_dotenv()
 
+store = {}
+
+def get_session_history(session_id: str):
+    if session_id not in store:
+        store[session_id] = InMemoryChatMessageHistory()
+    return store[session_id]
+
 class PDFChatbot:
     def __init__(self):
         self.retrieval_chain = None
+
+    
+
+
+        
     
     def process_pdf(self, pdf_path):
         # load pdf
@@ -99,22 +120,12 @@ class PDFChatbot:
             temperature = 0
         )
 
-        contextualize_q_prompt = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            """
-            Given the chat history and the latest user question,
-            rewrite the question so it can be understood
-            without the chat history.
-
-            Do NOT answer the question.
-            """
-        ),
-        MessagesPlaceholder("chat_history"),
-        ("human", "{input}")
-    ]
-)
+        contextualize_q_prompt = ChatPromptTemplate.from_messages([
+    ("system",
+     "Given chat history and latest question, rewrite it as a standalone question."),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{input}")
+])
 
 
         history_aware_retriever = create_history_aware_retriever(
@@ -125,27 +136,20 @@ class PDFChatbot:
 
         # Custom Prompt
         # Defines how the LLM should answer questions using the retrieved PDF content.
-        prompt = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            """
-You are a strict PDF question answering assistant.
+        prompt = ChatPromptTemplate.from_messages([
+    ("system",
+     """You are a strict PDF assistant.
 
-RULES:
-- Use ONLY the provided context from the PDF.
-- NEVER use chat history to answer factual questions.
-- NEVER guess or assume information.
-- If the answer is not explicitly in the context, say:
-  "Not found in the PDF."
+Rules:
+- Only use context from PDF
+- If not found say: "Not found in PDF"
+- Do NOT guess or assume
 
 Context:
-{context}
-"""
-        ),
-        ("human", "{input}")
-    ]
-)
+{context}"""),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{input}")
+])
         # Document Chain
         # create_stuff_documents_chain() takes the retrieved document chunks,
         # combines ("stuffs") them into the {context} placeholder,
@@ -162,15 +166,23 @@ Context:
         # 2. Document Chain → sends chunks + question to the LLM
         #
         # This creates the complete RAG pipeline.
-        self.retrieval_chain = create_retrieval_chain(
-            retriever = history_aware_retriever,
-            combine_docs_chain = document_chain
-        )
+        base_chain = create_retrieval_chain(
+    history_aware_retriever,
+    document_chain
+)
+        
+        self.retrieval_chain = RunnableWithMessageHistory(
+    base_chain,
+    get_session_history,
+    input_messages_key="input",
+    history_messages_key="chat_history",
+    output_messages_key="answer",
+)
         
        
     # Question Method - ask_question()
     # Handles user questions about the uploaded PDF.
-    def ask_question(self, question, chat_history):
+    def ask_question(self, question, session_id):
         if not self.retrieval_chain: # Check if PDF was processed
             return "Please upload and process pdf first."
         
@@ -180,11 +192,13 @@ Context:
         # 3. Send the prompt to GPT.
         # 4. Return the generated answer.
         response = self.retrieval_chain.invoke(
-            {
-                "input" : question,
-                "chat_history" : chat_history
-            }
-        )
+    {"input": question},
+    config={"configurable": {"session_id": session_id}}
+)
+
+        #  # store memory
+        # self.memory.chat_memory.add_user_message(question)
+        # self.memory.chat_memory.add_ai_message(response["answer"])
 
         return response["answer"]
     

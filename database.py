@@ -3,6 +3,9 @@ from sqlalchemy.orm import (declarative_base, relationship, sessionmaker)
 
 from datetime import datetime
 
+from langchain_core.chat_history import BaseChatMessageHistory
+from langchain_core.messages import AIMessage, HumanMessage
+
 DATABASE_URL = "sqlite:///chat_history.db"
 
 engine = create_engine(DATABASE_URL)
@@ -18,19 +21,26 @@ class ChatSession(Base):
 
     title = Column(String, default="New Chat")
 
+    pdf_name = Column(String)
+
     created_at = Column(
-    DateTime,
-    default=datetime.utcnow,
-    nullable=False
-)
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False
+    )
 
-    messages = relationship("ChatMessage", back_populates="session",  cascade="all, delete-orphan")
-
+    messages = relationship(
+        "ChatMessage",
+        back_populates="session",
+        cascade="all, delete-orphan"
+    )
 
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
 
     id = Column(Integer, primary_key=True)
+
+    pdf_name = Column(String)
 
     session_id = Column(
         Integer,
@@ -54,17 +64,17 @@ class ChatMessage(Base):
 # Helper Functions
 # ----------------------------
 
-def create_chat_session():
+def create_chat_session(pdf_name=None):
     db = SessionLocal()
 
-    chat = ChatSession()
+    chat = ChatSession(
+        title=pdf_name or "New Chat",
+        pdf_name=pdf_name
+    )
 
     db.add(chat)
-
     db.commit()
-
     db.refresh(chat)
-
     db.close()
 
     return chat.id
@@ -103,3 +113,35 @@ def get_messages(session_id):
 
 
 Base.metadata.create_all(bind=engine)
+
+
+
+
+class SQLChatHistory(BaseChatMessageHistory):
+    def __init__(self, session_id):
+        self.session_id = session_id
+
+    @property
+    def messages(self):
+        db_messages = get_messages(self.session_id)
+
+        history = []
+        for msg in db_messages:
+            if msg.role == "user":
+                history.append(HumanMessage(content=msg.content))
+            else:
+                history.append(AIMessage(content=msg.content))
+
+        return history
+
+    def add_message(self, message):
+        if isinstance(message, HumanMessage):
+            save_message(self.session_id, "user", message.content)
+        else:
+            save_message(self.session_id, "assistant", message.content)
+
+    def clear(self):
+        pass
+
+def get_session_history(session_id: str):
+    return SQLChatHistory(session_id)
