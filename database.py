@@ -1,5 +1,13 @@
-from sqlalchemy import (create_engine, Column, Integer, String, Text, ForeignKey, DateTime)
-from sqlalchemy.orm import (declarative_base, relationship, sessionmaker)
+from sqlalchemy import (
+    create_engine,
+    Column,
+    Integer,
+    String,
+    Text,
+    ForeignKey,
+    DateTime,
+)
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 from datetime import datetime
 
@@ -14,6 +22,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
 
+
 class ChatSession(Base):
     __tablename__ = "chat_sessions"
 
@@ -23,17 +32,12 @@ class ChatSession(Base):
 
     pdf_name = Column(String)
 
-    created_at = Column(
-        DateTime,
-        default=datetime.utcnow,
-        nullable=False
-    )
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     messages = relationship(
-        "ChatMessage",
-        back_populates="session",
-        cascade="all, delete-orphan"
+        "ChatMessage", back_populates="session", cascade="all, delete-orphan"
     )
+
 
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
@@ -42,20 +46,13 @@ class ChatMessage(Base):
 
     pdf_name = Column(String)
 
-    session_id = Column(
-        Integer,
-        ForeignKey("chat_sessions.id")
-    )
+    session_id = Column(Integer, ForeignKey("chat_sessions.id"))
 
     role = Column(String)
 
     content = Column(Text)
 
-    created_at = Column(
-    DateTime,
-    default=datetime.utcnow,
-    nullable=False
-)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     session = relationship("ChatSession", back_populates="messages")
 
@@ -64,13 +61,11 @@ class ChatMessage(Base):
 # Helper Functions
 # ----------------------------
 
+
 def create_chat_session(pdf_name=None):
     db = SessionLocal()
 
-    chat = ChatSession(
-        title=pdf_name or "New Chat",
-        pdf_name=pdf_name
-    )
+    chat = ChatSession(title=pdf_name or "New Chat", pdf_name=pdf_name)
 
     db.add(chat)
     db.commit()
@@ -79,42 +74,42 @@ def create_chat_session(pdf_name=None):
 
     return chat.id
 
-def save_message(
-session_id,
-role,
-content
-):
+
+def save_message(session_id, role, content):
     db = SessionLocal()
 
-    message = ChatMessage(
-        session_id=session_id,
-        role=role,
-        content=content
-    )
+    message = ChatMessage(session_id=session_id, role=role, content=content)
 
     db.add(message)
 
     db.commit()
 
     db.close()
-    
+
 
 def get_messages(session_id):
 
     db = SessionLocal()
 
-    messages = db.query(ChatMessage).filter(
-        ChatMessage.session_id == session_id
-    ).all()
+    messages = db.query(ChatMessage).filter(ChatMessage.session_id == session_id).all()
 
     db.close()
 
     return messages
 
 
+def get_all_sessions():
+
+    db = SessionLocal()
+
+    sessions = db.query(ChatSession).order_by(ChatSession.created_at.desc()).all()
+
+    db.close()
+
+    return sessions
+
+
 Base.metadata.create_all(bind=engine)
-
-
 
 
 class SQLChatHistory(BaseChatMessageHistory):
@@ -135,6 +130,8 @@ class SQLChatHistory(BaseChatMessageHistory):
         return history
 
     def add_message(self, message):
+        print("DEBUG saving message:", message)  # 👈 IMPORTANT
+
         if isinstance(message, HumanMessage):
             save_message(self.session_id, "user", message.content)
         else:
@@ -143,5 +140,19 @@ class SQLChatHistory(BaseChatMessageHistory):
     def clear(self):
         pass
 
+
 def get_session_history(session_id: str):
     return SQLChatHistory(session_id)
+
+
+# def delete_empty_sessions(): #creted temporary
+#     db = SessionLocal()
+
+#     sessions = db.query(ChatSession).all()
+
+#     for session in sessions:
+#         if len(session.messages) == 0:
+#             db.delete(session)
+
+#     db.commit()
+#     db.close()
