@@ -1,7 +1,18 @@
-from sqlalchemy import (create_engine, Column, Integer, String, Text, ForeignKey, DateTime)
-from sqlalchemy.orm import (declarative_base, relationship, sessionmaker)
+from sqlalchemy import (
+    create_engine,
+    Column,
+    Integer,
+    String,
+    Text,
+    ForeignKey,
+    DateTime,
+)
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 from datetime import datetime
+
+from langchain_core.chat_history import BaseChatMessageHistory
+from langchain_core.messages import AIMessage, HumanMessage
 
 DATABASE_URL = "sqlite:///chat_history.db"
 
@@ -11,6 +22,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
 
+
 class ChatSession(Base):
     __tablename__ = "chat_sessions"
 
@@ -18,13 +30,13 @@ class ChatSession(Base):
 
     title = Column(String, default="New Chat")
 
-    created_at = Column(
-    DateTime,
-    default=datetime.utcnow,
-    nullable=False
-)
+    pdf_name = Column(String)
 
-    messages = relationship("ChatMessage", back_populates="session",  cascade="all, delete-orphan")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    messages = relationship(
+        "ChatMessage", back_populates="session", cascade="all, delete-orphan"
+    )
 
 
 class ChatMessage(Base):
@@ -32,20 +44,15 @@ class ChatMessage(Base):
 
     id = Column(Integer, primary_key=True)
 
-    session_id = Column(
-        Integer,
-        ForeignKey("chat_sessions.id")
-    )
+    pdf_name = Column(String)
+
+    session_id = Column(Integer, ForeignKey("chat_sessions.id"))
 
     role = Column(String)
 
     content = Column(Text)
 
-    created_at = Column(
-    DateTime,
-    default=datetime.utcnow,
-    nullable=False
-)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     session = relationship("ChatSession", back_populates="messages")
 
@@ -54,52 +61,98 @@ class ChatMessage(Base):
 # Helper Functions
 # ----------------------------
 
-def create_chat_session():
+
+def create_chat_session(pdf_name=None):
     db = SessionLocal()
 
-    chat = ChatSession()
+    chat = ChatSession(title=pdf_name or "New Chat", pdf_name=pdf_name)
 
     db.add(chat)
-
     db.commit()
-
     db.refresh(chat)
-
     db.close()
 
     return chat.id
 
-def save_message(
-session_id,
-role,
-content
-):
+
+def save_message(session_id, role, content):
     db = SessionLocal()
 
-    message = ChatMessage(
-        session_id=session_id,
-        role=role,
-        content=content
-    )
+    message = ChatMessage(session_id=session_id, role=role, content=content)
 
     db.add(message)
 
     db.commit()
 
     db.close()
-    
+
 
 def get_messages(session_id):
 
     db = SessionLocal()
 
-    messages = db.query(ChatMessage).filter(
-        ChatMessage.session_id == session_id
-    ).all()
+    messages = db.query(ChatMessage).filter(ChatMessage.session_id == session_id).all()
 
     db.close()
 
     return messages
 
 
+def get_all_sessions():
+
+    db = SessionLocal()
+
+    sessions = db.query(ChatSession).order_by(ChatSession.created_at.desc()).all()
+
+    db.close()
+
+    return sessions
+
+
 Base.metadata.create_all(bind=engine)
+
+
+class SQLChatHistory(BaseChatMessageHistory):
+    def __init__(self, session_id):
+        self.session_id = session_id
+
+    @property
+    def messages(self):
+        db_messages = get_messages(self.session_id)
+
+        history = []
+        for msg in db_messages:
+            if msg.role == "user":
+                history.append(HumanMessage(content=msg.content))
+            else:
+                history.append(AIMessage(content=msg.content))
+
+        return history
+
+    def add_message(self, message):
+        print("DEBUG saving message:", message)  # 👈 IMPORTANT
+
+        if isinstance(message, HumanMessage):
+            save_message(self.session_id, "user", message.content)
+        else:
+            save_message(self.session_id, "assistant", message.content)
+
+    def clear(self):
+        pass
+
+
+def get_session_history(session_id: str):
+    return SQLChatHistory(session_id)
+
+
+# def delete_empty_sessions(): #creted temporary
+#     db = SessionLocal()
+
+#     sessions = db.query(ChatSession).all()
+
+#     for session in sessions:
+#         if len(session.messages) == 0:
+#             db.delete(session)
+
+#     db.commit()
+#     db.close()
