@@ -111,6 +111,8 @@ class PDFChatbot:
 
         self.pdf_hash = None
 
+        self.last_pages = []
+
         self.embeddings = HuggingFaceEmbeddings(
             model_name="sentence-transformers/all-mpnet-base-v2"
         )
@@ -211,13 +213,24 @@ class PDFChatbot:
             yield "Please upload and process PDF first."
             return
 
+        retrieved_docs = []
+
         for chunk in self.retrieval_chain.stream(
             {"input": question},
             config={"configurable": {"session_id": session_id}},
         ):
-            print(chunk)  # <-- add this
+            if "context" in chunk:
+                retrieved_docs = chunk["context"]
+            # print(chunk)  # <-- add this
             if "answer" in chunk:
                 yield chunk["answer"]
+
+        # 👇 PLACE IT HERE
+        self.last_pages = sorted(
+            {doc.metadata.get("page", 0) + 1 for doc in retrieved_docs}
+        )
+
+        print("Retrieved pages:", self.last_pages)
 
     def generate_title(self, question):
 

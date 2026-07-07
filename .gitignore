@@ -50,3 +50,5 @@ venv.bak/
 chroma_db/
 *.db
 *.sqlite3
+
+chat_history.db

@@ -169,6 +169,10 @@ if question:
             with st.chat_message("assistant"):
                 answer = st.write_stream(response_stream)
 
+                if chatbot.last_pages:
+                    pages = ", ".join(f"Page {p}" for p in chatbot.last_pages)
+                    st.caption(f"📄 Sources: {pages}")
+
             if len(get_messages(st.session_state.chat_session_id)) <= 2:
                 title = chatbot.generate_title(question)
 
