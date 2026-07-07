@@ -31,6 +31,12 @@ import hashlib
 
 import shutil
 
+import pickle
+
+from langchain_community.retrievers import BM25Retriever
+
+from langchain_classic.retrievers import EnsembleRetriever
+
 
 load_dotenv()
 
@@ -48,12 +54,12 @@ class PDFChatbot:
             streaming=streaming,
         )
 
-    def _build_chain(self, vectorstore):
+    def _build_chain(self, retriever):
         """Create the complete history-aware RAG chain."""
 
-        retriever = vectorstore.as_retriever(
-            search_type="mmr", search_kwargs={"k": 5, "fetch_k": 20}
-        )
+        self.retriever = retriever  # <-- Add this line
+
+        print("Retriever used:", type(self.retriever))
 
         llm = self._get_llm(streaming=True)
 
@@ -107,6 +113,7 @@ class PDFChatbot:
             history_messages_key="chat_history",
             output_messages_key="answer",
         )
+        print(type(retriever))
 
     def __init__(self):
         self.retrieval_chain = None
@@ -135,40 +142,15 @@ class PDFChatbot:
                 embedding_function=self.embeddings,
             )
 
-            self._build_chain(vectorstore)
+            # Load chunks for BM25
+            with open(os.path.join(persist_dir, "chunks.pkl"), "rb") as f:
+                chunks = pickle.load(f)
+
+            retriever = self._create_hybrid_retriever(vectorstore, chunks)
+
+            self._build_chain(retriever)
 
             return pdf_hash
-
-        # documents = loader.load()
-        # converts each page into a document object
-        # Each Document contains:
-        # Document(
-        # page_content="The actual text content of the page...",
-        # metadata={
-        #     "source": "manual.pdf",
-        #     "page": 1,
-        #     "page_number": 1
-        # }
-        # )
-
-        # Why is this necessary?
-        # Raw PDF files are complex (contain fonts, images, layouts, etc.). loader.load() simplifies this by:
-
-        # Extracting just the text you care about
-
-        # Organizing it by page for easier processing
-
-        # Creating a standard format that LangChain tools understand
-
-        # Without this step, you'd have to manually:
-
-        # Open the PDF file
-
-        # Parse the complex PDF structure
-
-        # Extract text page by page
-
-        # Track which text came from which page
 
         # First time seeing this PDF → process it
         loader = PyPDFLoader(pdf_path)
@@ -191,7 +173,16 @@ class PDFChatbot:
             self.embeddings,
             persist_directory=persist_dir,
         )
-        self._build_chain(vectorstore)
+
+        os.makedirs(persist_dir, exist_ok=True)
+
+        # Save chunks for BM25
+        with open(os.path.join(persist_dir, "chunks.pkl"), "wb") as f:
+            pickle.dump(chunks, f)
+
+        retriever = self._create_hybrid_retriever(vectorstore, chunks)
+
+        self._build_chain(retriever)
 
         return self.pdf_hash
 
@@ -207,13 +198,30 @@ class PDFChatbot:
         vectorstore = Chroma(
             persist_directory=persist_dir, embedding_function=self.embeddings
         )
-        self._build_chain(vectorstore)
+
+        with open(f"{persist_dir}/chunks.pkl", "rb") as f:
+            chunks = pickle.load(f)
+
+        retriever = self._create_hybrid_retriever(vectorstore, chunks)
+        self._build_chain(retriever)
 
     def stream_answer(self, question, session_id):
 
         if not self.retrieval_chain:
             yield "Please upload and process PDF first."
             return
+
+            # ---------- DEBUG ----------
+        print("Retriever type:", type(self.retriever))
+
+        docs = self.retriever.invoke(question)
+
+        print(f"Retrieved {len(docs)} documents")
+
+        for i, doc in enumerate(docs):
+            print(f"\nDocument {i + 1}")
+            print("Page:", doc.metadata.get("page", 0) + 1)
+            print(doc.page_content[:200])
 
         retrieved_docs = []
 
@@ -256,6 +264,24 @@ Return only the title.
 
         return llm.invoke(prompt).content.strip()
 
+    def _create_hybrid_retriever(self, vectorstore, chunks):
+
+        vector_retriever = vectorstore.as_retriever(
+            search_type="mmr", search_kwargs={"k": 3, "fetch_k": 15}
+        )
+
+        bm25_retriever = BM25Retriever.from_documents(chunks)
+
+        bm25_retriever.k = 3
+
+        hybrid_retriever = EnsembleRetriever(
+            retrievers=[vector_retriever, bm25_retriever],
+            weights=[0.5, 0.5],  # weights = [0.7, 0.3]
+        )
+
+        print("✅ Hybrid Retriever Created")
+        return hybrid_retriever
+
 
 def delete_vectorstore(pdf_hash):
 
@@ -289,3 +315,35 @@ def delete_vectorstore(pdf_hash):
 #       response["answer"]
 #
 # This process is called Retrieval-Augmented Generation (RAG).
+
+
+# documents = loader.load()
+# converts each page into a document object
+# Each Document contains:
+# Document(
+# page_content="The actual text content of the page...",
+# metadata={
+#     "source": "manual.pdf",
+#     "page": 1,
+#     "page_number": 1
+# }
+# )
+
+# Why is this necessary?
+# Raw PDF files are complex (contain fonts, images, layouts, etc.). loader.load() simplifies this by:
+
+# Extracting just the text you care about
+
+# Organizing it by page for easier processing
+
+# Creating a standard format that LangChain tools understand
+
+# Without this step, you'd have to manually:
+
+# Open the PDF file
+
+# Parse the complex PDF structure
+
+# Extract text page by page
+
+# Track which text came from which page
