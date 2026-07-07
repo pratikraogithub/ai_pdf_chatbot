@@ -16,7 +16,7 @@ from database import (
     get_all_sessions,
     update_chat_title,
 )
-from langchain_core.messages import HumanMessage, AIMessage
+
 
 # from database import delete_empty_sessions # created temporary
 # delete_empty_sessions()
@@ -35,14 +35,22 @@ if "chatbot" not in st.session_state:
 
 chatbot = st.session_state.chatbot
 
-if st.session_state.get("selected_pdf_hash"):
-    chatbot.load_vectorstore(st.session_state.selected_pdf_hash)
+# if (
+#     st.session_state.get("selected_pdf_hash")
+#     and chatbot.retrieval_chain is None
+# ):
+#     chatbot.load_vectorstore(
+#         st.session_state.selected_pdf_hash
+#     )
+#     st.session_state.pdf_processed = True
 
 
 # minimal state (ONLY what is unavoidable in Streamlit)
 # if "chat_session_id" not in st.session_state:
 #     st.session_state.chat_session_id = create_chat_session()
 
+
+# ---------------- Session State ----------------
 
 if "chat_session_id" not in st.session_state:
     st.session_state.chat_session_id = None
@@ -52,6 +60,14 @@ if "current_pdf" not in st.session_state:
 
 if "pdf_processed" not in st.session_state:
     st.session_state.pdf_processed = False
+
+if "selected_pdf_hash" not in st.session_state:
+    st.session_state.selected_pdf_hash = None
+
+# Load vectorstore for previously selected chat
+if st.session_state.selected_pdf_hash and chatbot.retrieval_chain is None:
+    chatbot.load_vectorstore(st.session_state.selected_pdf_hash)
+    st.session_state.pdf_processed = True
 # --------------------------------------
 
 
@@ -62,12 +78,12 @@ with st.sidebar:
     sessions = get_all_sessions()
 
     for session in sessions:
-        label = session.title
-
-        if st.button(label, key=f"chat_{session.id}"):
-            st.session_state.selected_pdf_hash = session.pdf_hash
+        if st.button(session.title, key=f"chat_{session.id}"):
             st.session_state.chat_session_id = session.id
+            st.session_state.selected_pdf_hash = session.pdf_hash
+            st.session_state.current_pdf = session.pdf_name
             st.session_state.pdf_processed = True
+
             st.rerun()
 # -----------------------------------------
 
@@ -76,14 +92,12 @@ with st.sidebar:
 uploaded_file = st.file_uploader("Upload PDF", type="pdf")
 
 if uploaded_file:
+    # New upload = new chat
     if uploaded_file.name != st.session_state.current_pdf:
         st.session_state.current_pdf = uploaded_file.name
         st.session_state.pdf_processed = False
-
-        # NEW PDF → NEW CHAT
         st.session_state.chat_session_id = None
-
-        # st.session_state.chat_session_id = create_chat_session()
+        st.session_state.selected_pdf_hash = None
 
     if not st.session_state.pdf_processed:
         file_path = os.path.join("uploads", uploaded_file.name)
@@ -94,7 +108,6 @@ if uploaded_file:
         with st.spinner("Processing PDF..."):
             pdf_hash = chatbot.process_pdf(file_path)
 
-        st.session_state.pdf_hash = pdf_hash
         st.session_state.selected_pdf_hash = pdf_hash
 
         if st.session_state.chat_session_id is None:
@@ -111,12 +124,8 @@ if uploaded_file:
 # ---------------- CHAT HISTORY (DB ONLY) ----------------
 db_messages = []
 
-if st.session_state.chat_session_id:
+if st.session_state.chat_session_id is not None:
     db_messages = get_messages(st.session_state.chat_session_id)
-
-for msg in db_messages:
-    with st.chat_message(msg.role):
-        st.write(msg.content)
 
 for msg in db_messages:
     with st.chat_message(msg.role):
@@ -179,4 +188,8 @@ if question:
 
 
 st.sidebar.write("Current session:", st.session_state.chat_session_id)
-st.sidebar.write("Messages count:", len(get_messages(st.session_state.chat_session_id)))
+if st.session_state.chat_session_id:
+    st.sidebar.write(
+        "Messages:",
+        len(get_messages(st.session_state.chat_session_id)),
+    )

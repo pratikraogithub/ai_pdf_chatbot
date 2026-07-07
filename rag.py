@@ -32,17 +32,28 @@ import hashlib
 
 load_dotenv()
 
-login(os.getenv("HF_TOKEN"))
+hf_token = os.getenv("HF_TOKEN")
+
+if hf_token:
+    login(hf_token)
 
 
 class PDFChatbot:
+    def _get_llm(self, streaming=False):
+        return ChatOpenAI(
+            model="gpt-4.1-mini",
+            temperature=0,
+            streaming=streaming,
+        )
+
     def _build_chain(self, vectorstore):
+        """Create the complete history-aware RAG chain."""
 
         retriever = vectorstore.as_retriever(
             search_type="mmr", search_kwargs={"k": 5, "fetch_k": 20}
         )
 
-        llm = ChatOpenAI(model="gpt-4.1-mini", temperature=0, streaming=True)
+        llm = self._get_llm(temperature=0, streaming=True)
 
         contextualize_q_prompt = ChatPromptTemplate.from_messages(
             [
@@ -108,11 +119,23 @@ class PDFChatbot:
         # load pdf
         with open(pdf_path, "rb") as f:
             pdf_hash = hashlib.md5(f.read()).hexdigest()
-        loader = PyPDFLoader(pdf_path)
+        # loader = PyPDFLoader(pdf_path)
 
         self.pdf_hash = pdf_hash
 
-        documents = loader.load()
+        persist_dir = f"./chroma_db/{pdf_hash}"
+
+        if os.path.exists(persist_dir):
+            vectorstore = Chroma(
+                persist_directory=persist_dir,
+                embedding_function=self.embeddings,
+            )
+
+            self._build_chain(vectorstore)
+
+            return pdf_hash
+
+        # documents = loader.load()
         # converts each page into a document object
         # Each Document contains:
         # Document(
@@ -143,6 +166,11 @@ class PDFChatbot:
 
         # Track which text came from which page
 
+        # First time seeing this PDF → process it
+        loader = PyPDFLoader(pdf_path)
+
+        documents = loader.load()
+
         #  Split into Chunks
         splitter = RecursiveCharacterTextSplitter(
             # Breaks the PDF into 800-character chunks
@@ -154,20 +182,11 @@ class PDFChatbot:
         # This executes the actual splitting process.
         chunks = splitter.split_documents(documents)
 
-        # Store embeddings in ChromaDB
-        # Creates a searchable database of all chunks and their embeddings
-        # Saves to ./chroma_db folder so you don't have to reprocess next time
-        persist_dir = f"./chroma_db/{self.pdf_hash}"
-
-        if os.path.exists(persist_dir):
-            vectorstore = Chroma(
-                persist_directory=persist_dir, embedding_function=self.embeddings
-            )
-
-        else:
-            vectorstore = Chroma.from_documents(
-                chunks, self.embeddings, persist_directory=persist_dir
-            )
+        vectorstore = Chroma.from_documents(
+            chunks,
+            self.embeddings,
+            persist_directory=persist_dir,
+        )
         self._build_chain(vectorstore)
 
         return self.pdf_hash
@@ -201,20 +220,23 @@ class PDFChatbot:
 
     def generate_title(self, question):
 
-        llm = ChatOpenAI(
-            model="gpt-4.1-mini",
-            temperature=0,
-        )
+        llm = self._get_llm(temperature=0, streaming=True)
 
         prompt = f"""
-    Generate a short title (maximum 5 words)
-    for this conversation.
+Generate a concise title for this conversation.
 
-    Question:
-    {question}
+Requirements:
+- Maximum 5 words
+- No quotation marks
+- No punctuation
+- Use title case
 
-    Return only the title.
-    """
+First user question:
+
+{question}
+
+Return only the title.
+"""
 
         return llm.invoke(prompt).content.strip()
 
