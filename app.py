@@ -9,12 +9,14 @@ logging.set_verbosity_error()
 import os
 import streamlit as st
 
-from rag import PDFChatbot
+from rag import PDFChatbot, delete_vectorstore
 from database import (
     create_chat_session,
     get_messages,
     get_all_sessions,
     update_chat_title,
+    delete_chat,
+    is_pdf_hash_used,
 )
 
 
@@ -55,6 +57,9 @@ chatbot = st.session_state.chatbot
 if "chat_session_id" not in st.session_state:
     st.session_state.chat_session_id = None
 
+if "delete_confirm" not in st.session_state:
+    st.session_state.delete_confirm = None
+
 if "current_pdf" not in st.session_state:
     st.session_state.current_pdf = None
 
@@ -78,13 +83,52 @@ with st.sidebar:
     sessions = get_all_sessions()
 
     for session in sessions:
-        if st.button(session.title, key=f"chat_{session.id}"):
-            st.session_state.chat_session_id = session.id
-            st.session_state.selected_pdf_hash = session.pdf_hash
-            st.session_state.current_pdf = session.pdf_name
-            st.session_state.pdf_processed = True
+        col1, col2 = st.columns([5, 1])
 
-            st.rerun()
+        with col1:
+            if st.button(session.title, key=f"chat_{session.id}"):
+                st.session_state.chat_session_id = session.id
+                st.session_state.selected_pdf_hash = session.pdf_hash
+                st.session_state.current_pdf = session.pdf_name
+                st.session_state.pdf_processed = True
+
+                st.rerun()
+
+        with col2:
+            if st.button("🗑️", key=f"delete_{session.id}"):
+                st.session_state.delete_confirm = session.id
+
+        # Confirmation outside columns
+        if st.session_state.get("delete_confirm") == session.id:
+            st.warning(f"Delete '{session.title}'?")
+
+            confirm_col1, confirm_col2 = st.columns(2)
+
+            with confirm_col1:
+                if st.button("Delete", key=f"confirm_{session.id}"):
+                    pdf_hash = session.pdf_hash
+                    session_id = session.id
+
+                    delete_chat(session_id)
+
+                    if not is_pdf_hash_used(pdf_hash):
+                        delete_vectorstore(pdf_hash)
+
+                    if st.session_state.get("chat_session_id") == session_id:
+                        st.session_state.chat_session_id = None
+                        st.session_state.selected_pdf_hash = None
+                        st.session_state.current_pdf = None
+                        st.session_state.pdf_processed = False
+
+                    st.session_state.delete_confirm = None
+
+                    st.rerun()
+
+            with confirm_col2:
+                if st.button("Cancel", key=f"cancel_{session.id}"):
+                    st.session_state.delete_confirm = None
+                    st.rerun()
+
 # -----------------------------------------
 
 

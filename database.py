@@ -7,7 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     DateTime,
 )
-from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker, Session
 
 from datetime import datetime
 
@@ -129,6 +129,39 @@ def update_chat_title(session_id, title):
         db.commit()
 
     db.close()
+
+
+def delete_chat(session_id):
+    db = SessionLocal()
+
+    try:
+        chat = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+
+        if chat:
+            pdf_hash = chat.pdf_hash
+
+            db.delete(chat)
+            db.commit()
+
+            return pdf_hash
+
+        return None
+
+    finally:
+        db.close()
+
+
+def is_pdf_hash_used(pdf_hash):
+
+    db = SessionLocal()
+
+    try:
+        count = db.query(ChatSession).filter(ChatSession.pdf_hash == pdf_hash).count()
+
+        return count > 0
+
+    finally:
+        db.close()
 
 
 class SQLChatHistory(BaseChatMessageHistory):

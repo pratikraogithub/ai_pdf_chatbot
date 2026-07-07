@@ -29,6 +29,8 @@ from database import get_session_history
 
 import hashlib
 
+import shutil
+
 
 load_dotenv()
 
@@ -253,6 +255,14 @@ Return only the title.
 """
 
         return llm.invoke(prompt).content.strip()
+
+
+def delete_vectorstore(pdf_hash):
+
+    path = f"./chroma_db/{pdf_hash}"
+
+    if os.path.exists(path):
+        shutil.rmtree(path)
 
 
 # What happens when you ask a question:
