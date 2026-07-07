@@ -25,7 +25,14 @@ os.makedirs("uploads", exist_ok=True)
 st.title("📄 AI PDF Chatbot")
 st.write("Upload a PDF and ask questions.")
 
-chatbot = PDFChatbot()
+if "chatbot" not in st.session_state:
+    st.session_state.chatbot = PDFChatbot()
+
+chatbot = st.session_state.chatbot
+
+if st.session_state.get("selected_pdf_hash"):
+    chatbot.load_vectorstore(st.session_state.selected_pdf_hash)
+
 
 # minimal state (ONLY what is unavoidable in Streamlit)
 # if "chat_session_id" not in st.session_state:
@@ -52,7 +59,8 @@ with st.sidebar:
     for session in sessions:
         label = session.pdf_name or f"Chat {session.id}"
 
-        if st.button(label, key=f"session_{session.id}"):
+        if st.button(label):
+            st.session_state.selected_pdf_hash = session.pdf_hash
             st.session_state.chat_session_id = session.id
             st.session_state.pdf_processed = True
             st.rerun()
@@ -67,6 +75,9 @@ if uploaded_file:
         st.session_state.current_pdf = uploaded_file.name
         st.session_state.pdf_processed = False
 
+        # NEW PDF → NEW CHAT
+        st.session_state.chat_session_id = None
+
         # st.session_state.chat_session_id = create_chat_session()
 
     if not st.session_state.pdf_processed:
@@ -76,7 +87,16 @@ if uploaded_file:
             f.write(uploaded_file.getbuffer())
 
         with st.spinner("Processing PDF..."):
-            chatbot.process_pdf(file_path)
+            pdf_hash = chatbot.process_pdf(file_path)
+
+        st.session_state.pdf_hash = pdf_hash
+        st.session_state.selected_pdf_hash = pdf_hash
+
+        if st.session_state.chat_session_id is None:
+            st.session_state.chat_session_id = create_chat_session(
+                uploaded_file.name,
+                pdf_hash,
+            )
 
         st.session_state.pdf_processed = True
         st.success("PDF processed successfully!")
@@ -84,7 +104,14 @@ if uploaded_file:
 
 
 # ---------------- CHAT HISTORY (DB ONLY) ----------------
-db_messages = get_messages(st.session_state.chat_session_id)
+db_messages = []
+
+if st.session_state.chat_session_id:
+    db_messages = get_messages(st.session_state.chat_session_id)
+
+for msg in db_messages:
+    with st.chat_message(msg.role):
+        st.write(msg.content)
 
 for msg in db_messages:
     with st.chat_message(msg.role):
@@ -98,46 +125,43 @@ question = st.chat_input(
 )
 
 if question:
-    if not uploaded_file:
-        st.warning("Please upload a PDF first.")
+    # ✅ Ensure session exists
+    if st.session_state.chat_session_id is None:
+        st.warning("Please select or upload a PDF first.")
         st.stop()
 
-    # 🔥 CREATE SESSION ONLY IF NOT EXISTS
-    if (
-        "chat_session_id" not in st.session_state
-        or st.session_state.chat_session_id is None
-    ):
-        st.session_state.chat_session_id = create_chat_session()
-
-    # save user message
-    # save_message(st.session_state.chat_session_id, "user", question)
-
+    # show user message
     with st.chat_message("user"):
         st.write(question)
 
-    # build chat history from DB
-    db_messages = get_messages(st.session_state.chat_session_id)
+    # get chat history from DB
+    # db_messages = get_messages(st.session_state.chat_session_id)
 
-    chat_history = []
-    for msg in db_messages:
-        if msg.role == "user":
-            chat_history.append(HumanMessage(content=msg.content))
-        else:
-            chat_history.append(AIMessage(content=msg.content))
+    # # convert DB → messages (IMPORTANT for context)
+    # chat_history = []
+    # for msg in db_messages:
+    #     if msg.role == "user":
+    #         chat_history.append(HumanMessage(content=msg.content))
+    #     else:
+    #         chat_history.append(AIMessage(content=msg.content))
 
-    # get answer
+    # generate answer
     with st.spinner("Thinking..."):
         try:
-            answer = chatbot.ask_question(
+            response_stream = chatbot.stream_answer(
                 question, str(st.session_state.chat_session_id)
             )
+
+            with st.chat_message("assistant"):
+                answer = st.write_stream(response_stream)
+
         except Exception as e:
             answer = f"Error: {str(e)}"
+            with st.chat_message("assistant"):
+                st.error(answer)
 
     # save_message(st.session_state.chat_session_id, "assistant", answer)
 
-    with st.chat_message("assistant"):
-        st.write(answer)
 
 st.sidebar.write("Current session:", st.session_state.chat_session_id)
 st.sidebar.write("Messages count:", len(get_messages(st.session_state.chat_session_id)))

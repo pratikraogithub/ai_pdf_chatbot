@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 
 from langchain_community.document_loaders import PyPDFLoader
-from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import OpenAIEmbeddings, ChatOpenAI
 from langchain_community.vectorstores import Chroma
@@ -19,8 +19,11 @@ from langchain_classic.chains.history_aware_retriever import (
 
 from langchain_core.runnables.history import RunnableWithMessageHistory
 
+from huggingface_hub import login
+
+
 # from langchain_core.chat_history import BaseChatMessageHistory, InMemoryChatMessageHistory
-from langchain_core.messages import BaseMessage
+# from langchain_core.messages import BaseMessage
 
 from database import get_session_history
 
@@ -29,8 +32,69 @@ import hashlib
 
 load_dotenv()
 
+login(os.getenv("HF_TOKEN"))
+
 
 class PDFChatbot:
+    def _build_chain(self, vectorstore):
+
+        retriever = vectorstore.as_retriever(
+            search_type="mmr", search_kwargs={"k": 5, "fetch_k": 20}
+        )
+
+        llm = ChatOpenAI(model="gpt-4.1-mini", temperature=0, streaming=True)
+
+        contextualize_q_prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "Given chat history and latest question, rewrite it as a standalone question.",
+                ),
+                MessagesPlaceholder("chat_history"),
+                ("human", "{input}"),
+            ]
+        )
+
+        history_aware_retriever = create_history_aware_retriever(
+            llm, retriever, contextualize_q_prompt
+        )
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    """
+                        You are a PDF assistant.
+
+                        Rules:
+                        - Use only PDF context.
+                        - Use chat history only for resolving references
+                        such as he/she/it/that.
+                        - Never invent information.
+                        - If not found, respond:
+                        'Not found in the PDF.'
+
+                        Context:
+                        {context}
+                        """,
+                ),
+                MessagesPlaceholder("chat_history"),
+                ("human", "{input}"),
+            ]
+        )
+
+        document_chain = create_stuff_documents_chain(llm, prompt)
+
+        base_chain = create_retrieval_chain(history_aware_retriever, document_chain)
+
+        self.retrieval_chain = RunnableWithMessageHistory(
+            base_chain,
+            get_session_history,
+            input_messages_key="input",
+            history_messages_key="chat_history",
+            output_messages_key="answer",
+        )
+
     def __init__(self):
         self.retrieval_chain = None
 
@@ -104,96 +168,36 @@ class PDFChatbot:
             vectorstore = Chroma.from_documents(
                 chunks, self.embeddings, persist_directory=persist_dir
             )
+        self._build_chain(vectorstore)
 
-        # Create retriever
-        # Creates a search tool that finds the top 3 most relevant chunks for any question.
-        retriever = vectorstore.as_retriever(
-            search_type="mmr", search_kwargs={"k": 5, "fetch_k": 20}
+        return self.pdf_hash
+
+    def load_vectorstore(self, pdf_hash):
+
+        self.pdf_hash = pdf_hash
+
+        persist_dir = f"./chroma_db/{pdf_hash}"
+
+        if not os.path.exists(persist_dir):
+            raise ValueError("Vectorstore not found for this PDF")
+
+        vectorstore = Chroma(
+            persist_directory=persist_dir, embedding_function=self.embeddings
         )
+        self._build_chain(vectorstore)
 
-        # OpenAI LLM
-        # Initialize GPT
-        llm = ChatOpenAI(model="gpt-4.1-mini", temperature=0)
+    def stream_answer(self, question, session_id):
 
-        contextualize_q_prompt = ChatPromptTemplate.from_messages(
-            [
-                (
-                    "system",
-                    "Given chat history and latest question, rewrite it as a standalone question.",
-                ),
-                MessagesPlaceholder("chat_history"),
-                ("human", "{input}"),
-            ]
-        )
+        if not self.retrieval_chain:
+            yield "Please upload and process PDF first."
+            return
 
-        history_aware_retriever = create_history_aware_retriever(
-            llm, retriever, contextualize_q_prompt
-        )
-
-        # Custom Prompt
-        # Defines how the LLM should answer questions using the retrieved PDF content.
-        prompt = ChatPromptTemplate.from_messages(
-            [
-                (
-                    "system",
-                    """
-You are a PDF assistant.
-
-Rules:
-- Use only PDF context.
-- Use chat history only for resolving references
-  such as he/she/it/that.
-- Never invent information.
-- If not found, respond:
-  'Not found in the PDF.'
-
-Context:
-{context}
-""",
-                ),
-                MessagesPlaceholder("chat_history"),
-                ("human", "{input}"),
-            ]
-        )
-        # Document Chain
-        # create_stuff_documents_chain() takes the retrieved document chunks,
-        # combines ("stuffs") them into the {context} placeholder,
-        # applies the prompt template,
-        # and sends everything to the LLM.
-        document_chain = create_stuff_documents_chain(llm=llm, prompt=prompt)
-
-        # Retrieval Chain
-        # create_retrieval_chain() combines:
-        # 1. Retriever → finds relevant chunks from ChromaDB
-        # 2. Document Chain → sends chunks + question to the LLM
-        #
-        # This creates the complete RAG pipeline.
-        base_chain = create_retrieval_chain(history_aware_retriever, document_chain)
-
-        self.retrieval_chain = RunnableWithMessageHistory(
-            base_chain,
-            get_session_history,
-            input_messages_key="input",
-            history_messages_key="chat_history",
-            output_messages_key="answer",
-        )
-
-    # Question Method - ask_question()
-    # Handles user questions about the uploaded PDF.
-    def ask_question(self, question, session_id):
-        if not self.retrieval_chain:  # Check if PDF was processed
-            return "Please upload and process pdf first."
-
-        # Run the complete RAG pipeline:
-        # 1. Retrieve the most relevant chunks from ChromaDB.
-        # 2. Insert those chunks into the prompt as context.
-        # 3. Send the prompt to GPT.
-        # 4. Return the generated answer.
-        response = self.retrieval_chain.invoke(
-            {"input": question}, config={"configurable": {"session_id": session_id}}
-        )
-
-        return response["answer"]
+        for chunk in self.retrieval_chain.stream(
+            {"input": question},
+            config={"configurable": {"session_id": session_id}},
+        ):
+            if "answer" in chunk:
+                yield chunk["answer"]
 
 
 # What happens when you ask a question:

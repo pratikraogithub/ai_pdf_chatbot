@@ -32,6 +32,8 @@ class ChatSession(Base):
 
     pdf_name = Column(String)
 
+    pdf_hash = Column(String)
+
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     messages = relationship(
@@ -62,10 +64,12 @@ class ChatMessage(Base):
 # ----------------------------
 
 
-def create_chat_session(pdf_name=None):
+def create_chat_session(pdf_name=None, pdf_hash=None):
     db = SessionLocal()
 
-    chat = ChatSession(title=pdf_name or "New Chat", pdf_name=pdf_name)
+    chat = ChatSession(
+        title=pdf_name or "New Chat", pdf_name=pdf_name, pdf_hash=pdf_hash
+    )
 
     db.add(chat)
     db.commit()
