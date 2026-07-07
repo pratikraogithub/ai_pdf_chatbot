@@ -53,7 +53,7 @@ class PDFChatbot:
             search_type="mmr", search_kwargs={"k": 5, "fetch_k": 20}
         )
 
-        llm = self._get_llm(temperature=0, streaming=True)
+        llm = self._get_llm(streaming=True)
 
         contextualize_q_prompt = ChatPromptTemplate.from_messages(
             [
@@ -215,12 +215,13 @@ class PDFChatbot:
             {"input": question},
             config={"configurable": {"session_id": session_id}},
         ):
+            print(chunk)  # <-- add this
             if "answer" in chunk:
                 yield chunk["answer"]
 
     def generate_title(self, question):
 
-        llm = self._get_llm(temperature=0, streaming=True)
+        llm = self._get_llm(streaming=True)
 
         prompt = f"""
 Generate a concise title for this conversation.
