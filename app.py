@@ -10,7 +10,12 @@ import os
 import streamlit as st
 
 from rag import PDFChatbot
-from database import create_chat_session, get_messages, get_all_sessions
+from database import (
+    create_chat_session,
+    get_messages,
+    get_all_sessions,
+    update_chat_title,
+)
 from langchain_core.messages import HumanMessage, AIMessage
 
 # from database import delete_empty_sessions # created temporary
@@ -57,9 +62,9 @@ with st.sidebar:
     sessions = get_all_sessions()
 
     for session in sessions:
-        label = session.pdf_name or f"Chat {session.id}"
+        label = session.title
 
-        if st.button(label):
+        if st.button(label, key=f"chat_{session.id}"):
             st.session_state.selected_pdf_hash = session.pdf_hash
             st.session_state.chat_session_id = session.id
             st.session_state.pdf_processed = True
@@ -154,6 +159,16 @@ if question:
 
             with st.chat_message("assistant"):
                 answer = st.write_stream(response_stream)
+
+            if len(get_messages(st.session_state.chat_session_id)) <= 2:
+                title = chatbot.generate_title(question)
+
+                update_chat_title(
+                    st.session_state.chat_session_id,
+                    title,
+                )
+
+                st.rerun()
 
         except Exception as e:
             answer = f"Error: {str(e)}"

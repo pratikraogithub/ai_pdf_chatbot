@@ -80,6 +80,8 @@ def create_chat_session(pdf_name=None, pdf_hash=None):
 
 
 def save_message(session_id, role, content):
+    print(f"Saving to session {session_id}: {role}")
+
     db = SessionLocal()
 
     message = ChatMessage(session_id=session_id, role=role, content=content)
@@ -92,6 +94,7 @@ def save_message(session_id, role, content):
 
 
 def get_messages(session_id):
+    print(f"Loading messages for session {session_id}")
 
     db = SessionLocal()
 
@@ -114,6 +117,18 @@ def get_all_sessions():
 
 
 Base.metadata.create_all(bind=engine)
+
+
+def update_chat_title(session_id, title):
+    db = SessionLocal()
+
+    session = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+
+    if session:
+        session.title = title
+        db.commit()
+
+    db.close()
 
 
 class SQLChatHistory(BaseChatMessageHistory):

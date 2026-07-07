@@ -199,6 +199,25 @@ class PDFChatbot:
             if "answer" in chunk:
                 yield chunk["answer"]
 
+    def generate_title(self, question):
+
+        llm = ChatOpenAI(
+            model="gpt-4.1-mini",
+            temperature=0,
+        )
+
+        prompt = f"""
+    Generate a short title (maximum 5 words)
+    for this conversation.
+
+    Question:
+    {question}
+
+    Return only the title.
+    """
+
+        return llm.invoke(prompt).content.strip()
+
 
 # What happens when you ask a question:
 #
