@@ -133,24 +133,33 @@ with st.sidebar:
 
 
 # ---------------- PDF UPLOAD ----------------
-uploaded_file = st.file_uploader("Upload PDF", type="pdf")
+uploaded_files = st.file_uploader(
+    "Upload PDFs",
+    type="pdf",
+    accept_multiple_files=True,
+)
 
-if uploaded_file:
+if uploaded_files:
     # New upload = new chat
-    if uploaded_file.name != st.session_state.current_pdf:
-        st.session_state.current_pdf = uploaded_file.name
+    if uploaded_files.name != st.session_state.current_pdf:
+        st.session_state.current_pdf = uploaded_files.name
         st.session_state.pdf_processed = False
         st.session_state.chat_session_id = None
         st.session_state.selected_pdf_hash = None
 
     if not st.session_state.pdf_processed:
-        file_path = os.path.join("uploads", uploaded_file.name)
+        file_paths = []
+
+        for uploaded_file in uploaded_files:
+            file_path = os.path.join("uploads", uploaded_file.name)
 
         with open(file_path, "wb") as f:
             f.write(uploaded_file.getbuffer())
 
-        with st.spinner("Processing PDF..."):
-            pdf_hash = chatbot.process_pdf(file_path)
+        file_paths.append(file_path)
+
+        # with st.spinner("Processing PDF..."):
+        #     pdf_hash = chatbot.process_pdf(file_path)
 
         st.session_state.selected_pdf_hash = pdf_hash
 
