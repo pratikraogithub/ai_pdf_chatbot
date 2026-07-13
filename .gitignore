@@ -52,3 +52,5 @@ chroma_db/
 *.sqlite3
 
 chat_history.db
+
+uploads/
