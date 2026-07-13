@@ -7,6 +7,7 @@ warnings.filterwarnings("ignore")
 # logging.set_verbosity_error()
 
 import os
+import time
 import streamlit as st
 
 from rag import PDFChatbot, delete_vectorstore
@@ -118,6 +119,7 @@ with st.sidebar:
                     for pdf_hash in pdf_hashes:
                         if not is_pdf_hash_used(pdf_hash):
                             chatbot.clear_vectorstores()
+                            time.sleep(1)
                             delete_vectorstore(pdf_hash)
 
                     if st.session_state.get("chat_session_id") == session_id:

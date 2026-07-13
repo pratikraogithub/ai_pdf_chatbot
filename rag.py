@@ -135,9 +135,9 @@ class PDFChatbot:
         self.embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
 
     def clear_vectorstores(self):
-        self.retrieval_chain = None
-        self.retriever = None
         self.vectorstores.clear()
+        self.retriever = None
+        self.retrieval_chain = None
         gc.collect()
 
     def _process_single_pdf(self, pdf_path):
@@ -163,6 +163,8 @@ class PDFChatbot:
                 persist_directory=persist_dir,
                 embedding_function=self.embeddings,
             )
+
+            self.vectorstores.append(vectorstore)
 
             with open(chunks_file, "rb") as f:
                 chunks = pickle.load(f)
@@ -193,6 +195,8 @@ class PDFChatbot:
             self.embeddings,
             persist_directory=persist_dir,
         )
+
+        self.vectorstores.append(vectorstore)
 
         os.makedirs(persist_dir, exist_ok=True)
 
@@ -451,11 +455,19 @@ def delete_vectorstore(pdf_hash):
 
     path = f"./chroma_db/{pdf_hash}"
 
-    gc.collect()
-    time.sleep(1)  # Give Windows time to release file handles
-
     if os.path.exists(path):
-        shutil.rmtree(path)
+        import gc
+        import time
+
+        gc.collect()
+        time.sleep(2)
+
+        try:
+            shutil.rmtree(path)
+            print(f"Deleted vectorstore: {pdf_hash}")
+
+        except PermissionError:
+            print(f"Could not delete {pdf_hash}. " "Vectorstore is still in use.")
 
 
 # What happens when you ask a question:
