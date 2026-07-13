@@ -2,7 +2,8 @@ import os
 from dotenv import load_dotenv
 
 from langchain_community.document_loaders import PyPDFLoader
-from langchain_huggingface import HuggingFaceEmbeddings
+
+# from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import OpenAIEmbeddings, ChatOpenAI
 from langchain_community.vectorstores import Chroma
@@ -21,14 +22,16 @@ from langchain_core.runnables.history import RunnableWithMessageHistory
 
 from huggingface_hub import login
 
-# from langchain_core.chat_history import BaseChatMessageHistory, InMemoryChatMessageHistory
-# from langchain_core.messages import BaseMessage
-
 from database import get_session_history
 
 import hashlib
 
 import shutil
+
+import gc
+
+import time
+
 
 import pickle
 
@@ -122,9 +125,20 @@ class PDFChatbot:
 
         self.last_pages = []
 
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name="sentence-transformers/all-mpnet-base-v2"
-        )
+        self.vectorstores = []
+
+        self.retriever = None
+
+        # self.embeddings = HuggingFaceEmbeddings(
+        #     model_name="sentence-transformers/all-mpnet-base-v2"
+        # )
+        self.embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
+
+    def clear_vectorstores(self):
+        self.retrieval_chain = None
+        self.retriever = None
+        self.vectorstores.clear()
+        gc.collect()
 
     def _process_single_pdf(self, pdf_path):
         """
@@ -140,15 +154,17 @@ class PDFChatbot:
             pdf_hash = hashlib.md5(f.read()).hexdigest()
 
         persist_dir = f"./chroma_db/{pdf_hash}"
+        chunks_file = os.path.join(persist_dir, "chunks.pkl")
 
         # Existing PDF
-        if os.path.exists(persist_dir):
+        if os.path.exists(persist_dir) and os.path.exists(chunks_file):
+
             vectorstore = Chroma(
                 persist_directory=persist_dir,
                 embedding_function=self.embeddings,
             )
 
-            with open(os.path.join(persist_dir, "chunks.pkl"), "rb") as f:
+            with open(chunks_file, "rb") as f:
                 chunks = pickle.load(f)
 
             print(f"Loaded existing vector DB: {pdf_hash}")
@@ -273,6 +289,9 @@ class PDFChatbot:
 
             vectorstores.append(pdf_data["vectorstore"])
             all_chunks.extend(pdf_data["chunks"])
+
+        # Save references for cleanup
+        self.vectorstores = vectorstores
 
         retriever = self._create_hybrid_retriever(
             vectorstores,
@@ -419,6 +438,9 @@ Return only the title.
 def delete_vectorstore(pdf_hash):
 
     path = f"./chroma_db/{pdf_hash}"
+
+    gc.collect()
+    time.sleep(1)  # Give Windows time to release file handles
 
     if os.path.exists(path):
         shutil.rmtree(path)
