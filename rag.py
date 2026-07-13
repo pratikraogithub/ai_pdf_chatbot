@@ -37,6 +37,8 @@ from langchain_community.retrievers import BM25Retriever
 
 from langchain_classic.retrievers import EnsembleRetriever
 
+from langchain_classic.retrievers import MergerRetriever
+
 
 load_dotenv()
 
@@ -126,6 +128,73 @@ class PDFChatbot:
             model_name="sentence-transformers/all-mpnet-base-v2"
         )
 
+    def _process_single_pdf(self, pdf_path):
+        """
+        Process a single PDF:
+        - Generate hash
+        - Load existing Chroma OR create new one
+        - Load chunks for BM25
+        - Return vectorstore and chunks
+        """
+
+        # Generate PDF hash
+        with open(pdf_path, "rb") as f:
+            pdf_hash = hashlib.md5(f.read()).hexdigest()
+
+        persist_dir = f"./chroma_db/{pdf_hash}"
+
+        # Existing PDF
+        if os.path.exists(persist_dir):
+            vectorstore = Chroma(
+                persist_directory=persist_dir,
+                embedding_function=self.embeddings,
+            )
+
+            with open(os.path.join(persist_dir, "chunks.pkl"), "rb") as f:
+                chunks = pickle.load(f)
+
+            print(f"Loaded existing vector DB: {pdf_hash}")
+
+            return {
+                "pdf_hash": pdf_hash,
+                "pdf_name": os.path.basename(pdf_path),
+                "vectorstore": vectorstore,
+                "chunks": chunks,
+            }
+
+        # New PDF
+        loader = PyPDFLoader(pdf_path)
+
+        documents = loader.load()
+
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=800,
+            chunk_overlap=150,
+        )
+
+        chunks = splitter.split_documents(documents)
+
+        vectorstore = Chroma.from_documents(
+            chunks,
+            self.embeddings,
+            persist_directory=persist_dir,
+        )
+
+        os.makedirs(persist_dir, exist_ok=True)
+
+        # Save chunks for BM25
+        with open(os.path.join(persist_dir, "chunks.pkl"), "wb") as f:
+            pickle.dump(chunks, f)
+
+        print(f"Created vector DB: {pdf_hash}")
+
+        return {
+            "pdf_hash": pdf_hash,
+            "pdf_name": os.path.basename(pdf_path),
+            "vectorstore": vectorstore,
+            "chunks": chunks,
+        }
+
     def process_pdf(self, pdf_path):
         # load pdf
         with open(pdf_path, "rb") as f:
@@ -185,6 +254,42 @@ class PDFChatbot:
         self._build_chain(retriever)
 
         return self.pdf_hash
+
+    def process_pdfs(self, pdf_paths):
+        """
+        Process multiple PDFs and create a combined retriever.
+        """
+
+        retrievers = []
+
+        self.pdf_hashes = []
+        self.pdf_names = []
+
+        for pdf_path in pdf_paths:
+            pdf_data = self._process_single_pdf(pdf_path)
+
+            self.pdf_hashes.append(pdf_data["pdf_hash"])
+
+            self.pdf_names.append(pdf_data["pdf_name"])
+
+            retriever = self._create_hybrid_retriever(
+                pdf_data["vectorstore"], pdf_data["chunks"]
+            )
+
+            retrievers.append(retriever)
+
+        # Combine all PDF retrievers
+        if len(retrievers) == 1:
+            final_retriever = retrievers[0]
+
+        else:
+            final_retriever = MergerRetriever(retrievers=retrievers)
+
+        print(f"Total PDFs loaded: {len(self.pdf_names)}")
+
+        self._build_chain(final_retriever)
+
+        return {"pdf_hashes": self.pdf_hashes, "pdf_names": self.pdf_names}
 
     def load_vectorstore(self, pdf_hash):
 

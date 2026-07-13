@@ -19,7 +19,6 @@ from database import (
     is_pdf_hash_used,
 )
 
-
 # from database import delete_empty_sessions # created temporary
 # delete_empty_sessions()
 
@@ -66,12 +65,12 @@ if "current_pdf" not in st.session_state:
 if "pdf_processed" not in st.session_state:
     st.session_state.pdf_processed = False
 
-if "selected_pdf_hash" not in st.session_state:
-    st.session_state.selected_pdf_hash = None
+if "selected_pdf_hashes" not in st.session_state:
+    st.session_state.selected_pdf_hashes = None
 
 # Load vectorstore for previously selected chat
-if st.session_state.selected_pdf_hash and chatbot.retrieval_chain is None:
-    chatbot.load_vectorstore(st.session_state.selected_pdf_hash)
+if st.session_state.selected_pdf_hashes and chatbot.retrieval_chain is None:
+    chatbot.load_vectorstores(st.session_state.selected_pdf_hashes)
     st.session_state.pdf_processed = True
 # --------------------------------------
 
@@ -88,7 +87,7 @@ with st.sidebar:
         with col1:
             if st.button(session.title, key=f"chat_{session.id}"):
                 st.session_state.chat_session_id = session.id
-                st.session_state.selected_pdf_hash = session.pdf_hash
+                st.session_state.selected_pdf_hashes = session.pdf_hash
                 st.session_state.current_pdf = session.pdf_name
                 st.session_state.pdf_processed = True
 
@@ -106,17 +105,18 @@ with st.sidebar:
 
             with confirm_col1:
                 if st.button("Delete", key=f"confirm_{session.id}"):
-                    pdf_hash = session.pdf_hash
+                    pdf_hashes = session.pdf_hashes
                     session_id = session.id
 
                     delete_chat(session_id)
 
-                    if not is_pdf_hash_used(pdf_hash):
-                        delete_vectorstore(pdf_hash)
+                    for pdf_hash in pdf_hashes:
+                        if not is_pdf_hash_used(pdf_hash):
+                            delete_vectorstore(pdf_hash)
 
                     if st.session_state.get("chat_session_id") == session_id:
                         st.session_state.chat_session_id = None
-                        st.session_state.selected_pdf_hash = None
+                        st.session_state.selected_pdf_hashes = None
                         st.session_state.current_pdf = None
                         st.session_state.pdf_processed = False
 
@@ -139,13 +139,15 @@ uploaded_files = st.file_uploader(
     accept_multiple_files=True,
 )
 
+
 if uploaded_files:
+    uploaded_pdf_names = [file.name for file in uploaded_files]
     # New upload = new chat
-    if uploaded_files.name != st.session_state.current_pdf:
-        st.session_state.current_pdf = uploaded_files.name
+    if uploaded_pdf_names != st.session_state.current_pdf:
+        st.session_state.current_pdf = uploaded_files.names
         st.session_state.pdf_processed = False
         st.session_state.chat_session_id = None
-        st.session_state.selected_pdf_hash = None
+        st.session_state.selected_pdf_hashes = None
 
     if not st.session_state.pdf_processed:
         file_paths = []
@@ -153,24 +155,29 @@ if uploaded_files:
         for uploaded_file in uploaded_files:
             file_path = os.path.join("uploads", uploaded_file.name)
 
-        with open(file_path, "wb") as f:
-            f.write(uploaded_file.getbuffer())
+            with open(file_path, "wb") as f:
+                f.write(uploaded_file.getbuffer())
 
-        file_paths.append(file_path)
+            file_paths.append(file_path)
 
         # with st.spinner("Processing PDF..."):
         #     pdf_hash = chatbot.process_pdf(file_path)
 
-        st.session_state.selected_pdf_hash = pdf_hash
+        result = chatbot.process_pdfs(file_paths)
 
-        if st.session_state.chat_session_id is None:
-            st.session_state.chat_session_id = create_chat_session(
-                uploaded_file.name,
-                pdf_hash,
-            )
+        # st.session_state.selected_pdf_hash = pdf_hash
+
+        st.session_state.pdf_hashes = result["pdf_hashes"]
+        st.session_state.pdf_names = result["pdf_names"]
+
+        # if st.session_state.chat_session_id is None:
+        #     st.session_state.chat_session_id = create_chat_session(
+        #         uploaded_file.names,
+        #         pdf_hash,
+        #     )
 
         st.session_state.pdf_processed = True
-        st.success("PDF processed successfully!")
+        st.success(f"{len(uploaded_files)} PDFs processed successfully!")
 # --------------------------------------
 
 
