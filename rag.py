@@ -62,7 +62,7 @@ class PDFChatbot:
 
         self.retriever = retriever  # <-- Add this line
 
-        print("Retriever used:", type(self.retriever))
+        # print("Retriever used:", type(self.retriever))
 
         llm = self._get_llm(streaming=True)
 
@@ -116,7 +116,7 @@ class PDFChatbot:
             history_messages_key="chat_history",
             output_messages_key="answer",
         )
-        print(type(retriever))
+        # print(type(retriever))
 
     def __init__(self):
         self.retrieval_chain = None
@@ -167,7 +167,7 @@ class PDFChatbot:
             with open(chunks_file, "rb") as f:
                 chunks = pickle.load(f)
 
-            print(f"Loaded existing vector DB: {pdf_hash}")
+            # print(f"Loaded existing vector DB: {pdf_hash}")
 
             return {
                 "pdf_hash": pdf_hash,
@@ -200,7 +200,7 @@ class PDFChatbot:
         with open(os.path.join(persist_dir, "chunks.pkl"), "wb") as f:
             pickle.dump(chunks, f)
 
-        print(f"Created vector DB: {pdf_hash}")
+        # print(f"Created vector DB: {pdf_hash}")
 
         return {
             "pdf_hash": pdf_hash,
@@ -300,7 +300,7 @@ class PDFChatbot:
 
         self._build_chain(retriever)
 
-        print(f"Loaded {len(self.pdf_names)} PDFs")
+        # print(f"Loaded {len(self.pdf_names)} PDFs")
 
         return {
             "pdf_hashes": self.pdf_hashes,
@@ -350,16 +350,16 @@ class PDFChatbot:
             return
 
             # ---------- DEBUG ----------
-        print("Retriever type:", type(self.retriever))
+        # print("Retriever type:", type(self.retriever))
 
         docs = self.retriever.invoke(question)
 
-        print(f"Retrieved {len(docs)} documents")
+        # print(f"Retrieved {len(docs)} documents")
 
-        for i, doc in enumerate(docs):
-            print(f"\nDocument {i + 1}")
-            print("Page:", doc.metadata.get("page", 0) + 1)
-            print(doc.page_content[:200])
+        # for i, doc in enumerate(docs):
+        #     print(f"\nDocument {i + 1}")
+        #     print("Page:", doc.metadata.get("page", 0) + 1)
+        #     print(doc.page_content[:200])
 
         retrieved_docs = []
 
@@ -378,7 +378,7 @@ class PDFChatbot:
             {doc.metadata.get("page", 0) + 1 for doc in retrieved_docs}
         )
 
-        print("Retrieved pages:", self.last_pages)
+        # print("Retrieved pages:", self.last_pages)
 
     def generate_title(self, question):
 
@@ -430,7 +430,7 @@ Return only the title.
             weights=weights,
         )
 
-        print("✅ Hybrid Retriever Created")
+        # print("✅ Hybrid Retriever Created")
 
         return hybrid_retriever
 
