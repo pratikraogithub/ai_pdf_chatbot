@@ -2,9 +2,9 @@ import warnings
 
 warnings.filterwarnings("ignore")
 
-from transformers.utils import logging
+# from transformers.utils import logging
 
-logging.set_verbosity_error()
+# logging.set_verbosity_error()
 
 import os
 import streamlit as st
@@ -56,8 +56,12 @@ if "selected_pdf_hashes" not in st.session_state:
 
 # Load vectorstore for previously selected chat
 if st.session_state.selected_pdf_hashes and chatbot.retrieval_chain is None:
-    chatbot.load_vectorstores(st.session_state.selected_pdf_hashes)
-    st.session_state.pdf_processed = True
+    try:
+        chatbot.load_vectorstores(st.session_state.selected_pdf_hashes)
+        st.session_state.pdf_processed = True
+    except Exception as e:
+        st.error(str(e))
+
 # --------------------------------------
 
 
@@ -65,7 +69,11 @@ if st.session_state.selected_pdf_hashes and chatbot.retrieval_chain is None:
 with st.sidebar:
     st.header("Previous Chats")
 
-    sessions = get_all_sessions()
+    try:
+        sessions = get_all_sessions()
+    except Exception as e:
+        st.error(str(e))
+        sessions = []
 
     for session in sessions:
         col1, col2 = st.columns([5, 1])
@@ -96,7 +104,16 @@ with st.sidebar:
                     pdf_hashes = [pdf.pdf_hash for pdf in session.pdfs]
                     session_id = session.id
 
-                    delete_chat(session_id)
+                    try:
+                        delete_chat(session_id)
+
+                        for pdf_hash in pdf_hashes:
+                            if not is_pdf_hash_used(pdf_hash):
+                                chatbot.clear_vectorstores()
+                                delete_vectorstore(pdf_hash)
+
+                    except Exception as e:
+                        st.error(str(e))
 
                     for pdf_hash in pdf_hashes:
                         if not is_pdf_hash_used(pdf_hash):
@@ -149,23 +166,28 @@ if uploaded_files:
 
             file_paths.append(file_path)
 
-        result = chatbot.process_pdfs(file_paths)
+        try:
 
-        # st.session_state.selected_pdf_hash = pdf_hash
+            result = chatbot.process_pdfs(file_paths)
 
-        st.session_state.pdf_hashes = result["pdf_hashes"]
-        st.session_state.pdf_names = result["pdf_names"]
+            # st.session_state.selected_pdf_hash = pdf_hash
 
-        st.session_state.chat_session_id = create_chat_session(
-            result["pdf_names"],
-            result["pdf_hashes"],
-        )
+            st.session_state.pdf_hashes = result["pdf_hashes"]
+            st.session_state.pdf_names = result["pdf_names"]
 
-        st.session_state.selected_pdf_hashes = result["pdf_hashes"]
+            st.session_state.chat_session_id = create_chat_session(
+                result["pdf_names"],
+                result["pdf_hashes"],
+            )
 
-        st.session_state.pdf_processed = True
-        # st.success(f"{len(uploaded_files)} PDFs processed successfully!")
-        st.rerun()
+            st.session_state.selected_pdf_hashes = result["pdf_hashes"]
+
+            st.session_state.pdf_processed = True
+            # st.success(f"{len(uploaded_files)} PDFs processed successfully!")
+            st.rerun()
+
+        except Exception as e:
+            st.error(str(e))
 # --------------------------------------
 
 
@@ -223,7 +245,7 @@ if question:
         except Exception as e:
             answer = f"Error: {str(e)}"
             with st.chat_message("assistant"):
-                st.error(answer)
+                st.error("Unable to generate a response. Please try again.")
 
     # save_message(st.session_state.chat_session_id, "assistant", answer)
 

@@ -15,6 +15,7 @@ from langchain_core.chat_history import BaseChatMessageHistory
 from langchain_core.messages import AIMessage, HumanMessage
 
 from sqlalchemy.orm import joinedload
+from sqlalchemy.exc import SQLAlchemyError
 
 DATABASE_URL = "sqlite:///chat_history.db"
 
@@ -89,48 +90,60 @@ class ChatMessage(Base):
 def create_chat_session(pdf_names, pdf_hashes):
     db = SessionLocal()
 
-    # Create the chat session
-    chat = ChatSession(title="New Chat")
+    try:
+        # Create the chat session
+        chat = ChatSession(title="New Chat")
 
-    db.add(chat)
-    db.commit()
-    db.refresh(chat)
+        db.add(chat)
+        db.flush()  # chat.id is available here
 
-    # Add all PDFs linked to this session
-    for pdf_name, pdf_hash in zip(pdf_names, pdf_hashes):
-        session_pdf = SessionPDF(
-            session_id=chat.id,
-            pdf_name=pdf_name,
-            pdf_hash=pdf_hash,
-        )
+        # Add all PDFs linked to this session
+        for pdf_name, pdf_hash in zip(pdf_names, pdf_hashes):
+            session_pdf = SessionPDF(
+                session_id=chat.id,
+                pdf_name=pdf_name,
+                pdf_hash=pdf_hash,
+            )
 
-        db.add(session_pdf)
+            db.add(session_pdf)
 
-    db.commit()
+        db.commit()  # Commit everything once
 
-    chat_id = chat.id  # Save before closing
+        # chat_id = chat.id  # Save before closing
 
-    db.close()
+        return chat.id
 
-    return chat_id
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise Exception("Unable to create a new chat session.") from e
+
+    finally:
+        db.close()
 
 
 def save_message(session_id, role, content):
-    print(f"Saving to session {session_id}: {role}")
-
     db = SessionLocal()
 
-    message = ChatMessage(session_id=session_id, role=role, content=content)
+    try:
+        message = ChatMessage(
+            session_id=session_id,
+            role=role,
+            content=content,
+        )
 
-    db.add(message)
+        db.add(message)
+        db.commit()
 
-    db.commit()
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise Exception("Unable to save the message.") from e
 
-    db.close()
+    finally:
+        db.close()
 
 
 def get_messages(session_id):
-    print(f"Loading messages for session {session_id}")
+    # print(f"Loading messages for session {session_id}")
 
     db = SessionLocal()
 
@@ -163,13 +176,19 @@ Base.metadata.create_all(bind=engine)
 def update_chat_title(session_id, title):
     db = SessionLocal()
 
-    session = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+    try:
+        session = db.query(ChatSession).filter(ChatSession.id == session_id).first()
 
-    if session:
-        session.title = title
-        db.commit()
+        if session:
+            session.title = title
+            db.commit()
 
-    db.close()
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise Exception("Unable to update the chat title.") from e
+
+    finally:
+        db.close()
 
 
 def delete_chat(session_id):
@@ -192,6 +211,10 @@ def delete_chat(session_id):
         db.commit()
 
         return pdf_hashes
+
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise Exception("Unable to delete the chat session.") from e
 
     finally:
         db.close()
@@ -228,7 +251,7 @@ class SQLChatHistory(BaseChatMessageHistory):
         return history
 
     def add_message(self, message):
-        print("DEBUG saving message:", message)  # 👈 IMPORTANT
+        # print("DEBUG saving message:", message)  # 👈 IMPORTANT
 
         if isinstance(message, HumanMessage):
             save_message(self.session_id, "user", message.content)

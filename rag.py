@@ -20,7 +20,7 @@ from langchain_classic.chains.history_aware_retriever import (
 
 from langchain_core.runnables.history import RunnableWithMessageHistory
 
-from huggingface_hub import login
+# from huggingface_hub import login
 
 from database import get_session_history
 
@@ -43,10 +43,10 @@ from langchain_classic.retrievers import MergerRetriever
 
 load_dotenv()
 
-hf_token = os.getenv("HF_TOKEN")
+# hf_token = os.getenv("HF_TOKEN")
 
-if hf_token:
-    login(hf_token)
+# if hf_token:
+#     login(hf_token)
 
 
 class PDFChatbot:
@@ -274,38 +274,46 @@ class PDFChatbot:
         Process multiple PDFs and build one hybrid retriever.
         """
 
-        self.pdf_hashes = []
-        self.pdf_names = []
+        try:
 
-        vectorstores = []
-        all_chunks = []
+            self.pdf_hashes = []
+            self.pdf_names = []
 
-        for pdf_path in pdf_paths:
+            vectorstores = []
+            all_chunks = []
 
-            pdf_data = self._process_single_pdf(pdf_path)
+            for pdf_path in pdf_paths:
 
-            self.pdf_hashes.append(pdf_data["pdf_hash"])
-            self.pdf_names.append(pdf_data["pdf_name"])
+                pdf_data = self._process_single_pdf(pdf_path)
 
-            vectorstores.append(pdf_data["vectorstore"])
-            all_chunks.extend(pdf_data["chunks"])
+                self.pdf_hashes.append(pdf_data["pdf_hash"])
+                self.pdf_names.append(pdf_data["pdf_name"])
 
-        # Save references for cleanup
-        self.vectorstores = vectorstores
+                vectorstores.append(pdf_data["vectorstore"])
+                all_chunks.extend(pdf_data["chunks"])
 
-        retriever = self._create_hybrid_retriever(
-            vectorstores,
-            all_chunks,
-        )
+            # Save references for cleanup
+            self.vectorstores = vectorstores
 
-        self._build_chain(retriever)
+            retriever = self._create_hybrid_retriever(
+                vectorstores,
+                all_chunks,
+            )
 
-        # print(f"Loaded {len(self.pdf_names)} PDFs")
+            self._build_chain(retriever)
 
-        return {
-            "pdf_hashes": self.pdf_hashes,
-            "pdf_names": self.pdf_names,
-        }
+            # print(f"Loaded {len(self.pdf_names)} PDFs")
+
+            return {
+                "pdf_hashes": self.pdf_hashes,
+                "pdf_names": self.pdf_names,
+            }
+
+        except FileNotFoundError:
+            raise Exception("One or more uploaded PDF files could not be found.")
+
+        except Exception as e:
+            raise Exception(f"Failed to process PDF(s): {e}")
 
     def load_vectorstores(self, pdf_hashes):
 
@@ -345,40 +353,44 @@ class PDFChatbot:
 
     def stream_answer(self, question, session_id):
 
-        if not self.retrieval_chain:
-            yield "Please upload and process PDF first."
-            return
+        try:
+            if not self.retrieval_chain:
+                yield "Please upload and process PDF first."
+                return
 
-            # ---------- DEBUG ----------
-        # print("Retriever type:", type(self.retriever))
+                # ---------- DEBUG ----------
+            # print("Retriever type:", type(self.retriever))
 
-        docs = self.retriever.invoke(question)
+            # docs = self.retriever.invoke(question)
 
-        # print(f"Retrieved {len(docs)} documents")
+            # print(f"Retrieved {len(docs)} documents")
 
-        # for i, doc in enumerate(docs):
-        #     print(f"\nDocument {i + 1}")
-        #     print("Page:", doc.metadata.get("page", 0) + 1)
-        #     print(doc.page_content[:200])
+            # for i, doc in enumerate(docs):
+            #     print(f"\nDocument {i + 1}")
+            #     print("Page:", doc.metadata.get("page", 0) + 1)
+            #     print(doc.page_content[:200])
 
-        retrieved_docs = []
+            retrieved_docs = []
 
-        for chunk in self.retrieval_chain.stream(
-            {"input": question},
-            config={"configurable": {"session_id": session_id}},
-        ):
-            if "context" in chunk:
-                retrieved_docs = chunk["context"]
-            # print(chunk)  # <-- add this
-            if "answer" in chunk:
-                yield chunk["answer"]
+            for chunk in self.retrieval_chain.stream(
+                {"input": question},
+                config={"configurable": {"session_id": session_id}},
+            ):
+                if "context" in chunk:
+                    retrieved_docs = chunk["context"]
+                # print(chunk)  # <-- add this
+                if "answer" in chunk:
+                    yield chunk["answer"]
 
-        # 👇 PLACE IT HERE
-        self.last_pages = sorted(
-            {doc.metadata.get("page", 0) + 1 for doc in retrieved_docs}
-        )
+            # 👇 PLACE IT HERE
+            self.last_pages = sorted(
+                {doc.metadata.get("page", 0) + 1 for doc in retrieved_docs}
+            )
 
-        # print("Retrieved pages:", self.last_pages)
+            # print("Retrieved pages:", self.last_pages)
+
+        except Exception as e:
+            raise Exception(f"Failed to generate answer: {e}")
 
     def generate_title(self, question):
 
