@@ -21,7 +21,6 @@ from langchain_core.runnables.history import RunnableWithMessageHistory
 
 from huggingface_hub import login
 
-
 # from langchain_core.chat_history import BaseChatMessageHistory, InMemoryChatMessageHistory
 # from langchain_core.messages import BaseMessage
 
@@ -38,7 +37,6 @@ from langchain_community.retrievers import BM25Retriever
 from langchain_classic.retrievers import EnsembleRetriever
 
 from langchain_classic.retrievers import MergerRetriever
-
 
 load_dotenv()
 
@@ -257,57 +255,73 @@ class PDFChatbot:
 
     def process_pdfs(self, pdf_paths):
         """
-        Process multiple PDFs and create a combined retriever.
+        Process multiple PDFs and build one hybrid retriever.
         """
-
-        retrievers = []
 
         self.pdf_hashes = []
         self.pdf_names = []
 
+        vectorstores = []
+        all_chunks = []
+
         for pdf_path in pdf_paths:
+
             pdf_data = self._process_single_pdf(pdf_path)
 
             self.pdf_hashes.append(pdf_data["pdf_hash"])
-
             self.pdf_names.append(pdf_data["pdf_name"])
 
-            retriever = self._create_hybrid_retriever(
-                pdf_data["vectorstore"], pdf_data["chunks"]
-            )
+            vectorstores.append(pdf_data["vectorstore"])
+            all_chunks.extend(pdf_data["chunks"])
 
-            retrievers.append(retriever)
-
-        # Combine all PDF retrievers
-        if len(retrievers) == 1:
-            final_retriever = retrievers[0]
-
-        else:
-            final_retriever = MergerRetriever(retrievers=retrievers)
-
-        print(f"Total PDFs loaded: {len(self.pdf_names)}")
-
-        self._build_chain(final_retriever)
-
-        return {"pdf_hashes": self.pdf_hashes, "pdf_names": self.pdf_names}
-
-    def load_vectorstore(self, pdf_hash):
-
-        self.pdf_hash = pdf_hash
-
-        persist_dir = f"./chroma_db/{pdf_hash}"
-
-        if not os.path.exists(persist_dir):
-            raise ValueError("Vectorstore not found for this PDF")
-
-        vectorstore = Chroma(
-            persist_directory=persist_dir, embedding_function=self.embeddings
+        retriever = self._create_hybrid_retriever(
+            vectorstores,
+            all_chunks,
         )
 
-        with open(f"{persist_dir}/chunks.pkl", "rb") as f:
-            chunks = pickle.load(f)
+        self._build_chain(retriever)
 
-        retriever = self._create_hybrid_retriever(vectorstore, chunks)
+        print(f"Loaded {len(self.pdf_names)} PDFs")
+
+        return {
+            "pdf_hashes": self.pdf_hashes,
+            "pdf_names": self.pdf_names,
+        }
+
+    def load_vectorstores(self, pdf_hashes):
+
+        vectorstores = []
+        all_chunks = []
+
+        self.pdf_hashes = pdf_hashes
+
+        for pdf_hash in pdf_hashes:
+
+            persist_dir = f"./chroma_db/{pdf_hash}"
+
+            if not os.path.exists(persist_dir):
+                continue
+
+            vectorstore = Chroma(
+                persist_directory=persist_dir,
+                embedding_function=self.embeddings,
+            )
+
+            vectorstores.append(vectorstore)
+
+            with open(os.path.join(persist_dir, "chunks.pkl"), "rb") as f:
+                chunks = pickle.load(f)
+
+            all_chunks.extend(chunks)
+
+        if not vectorstores:
+            raise ValueError("No vectorstores found.")
+
+        retriever = self._create_hybrid_retriever(
+            vectorstores,
+            all_chunks,
+        )
+
         self._build_chain(retriever)
 
     def stream_answer(self, question, session_id):
@@ -369,22 +383,36 @@ Return only the title.
 
         return llm.invoke(prompt).content.strip()
 
-    def _create_hybrid_retriever(self, vectorstore, chunks):
+    def _create_hybrid_retriever(self, vectorstores, chunks):
+        """
+        Create one hybrid retriever across all PDFs.
+        """
 
-        vector_retriever = vectorstore.as_retriever(
-            search_type="mmr", search_kwargs={"k": 3, "fetch_k": 15}
-        )
+        vector_retrievers = []
+
+        for vectorstore in vectorstores:
+            vector_retrievers.append(
+                vectorstore.as_retriever(
+                    search_type="mmr",
+                    search_kwargs={
+                        "k": 3,
+                        "fetch_k": 15,
+                    },
+                )
+            )
 
         bm25_retriever = BM25Retriever.from_documents(chunks)
-
         bm25_retriever.k = 3
 
+        weights = [0.7 / len(vector_retrievers)] * len(vector_retrievers) + [0.3]
+
         hybrid_retriever = EnsembleRetriever(
-            retrievers=[vector_retriever, bm25_retriever],
-            weights=[0.5, 0.5],  # weights = [0.7, 0.3]
+            retrievers=vector_retrievers + [bm25_retriever],
+            weights=weights,
         )
 
         print("✅ Hybrid Retriever Created")
+
         return hybrid_retriever
 
 

@@ -14,6 +14,8 @@ from datetime import datetime
 from langchain_core.chat_history import BaseChatMessageHistory
 from langchain_core.messages import AIMessage, HumanMessage
 
+from sqlalchemy.orm import joinedload
+
 DATABASE_URL = "sqlite:///chat_history.db"
 
 engine = create_engine(DATABASE_URL)
@@ -30,15 +32,35 @@ class ChatSession(Base):
 
     title = Column(String, default="New Chat")
 
-    pdf_name = Column(String)
-
-    pdf_hash = Column(String)
-
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     messages = relationship(
         "ChatMessage", back_populates="session", cascade="all, delete-orphan"
     )
+
+    pdfs = relationship(
+        "SessionPDF",
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+
+
+class SessionPDF(Base):
+    __tablename__ = "session_pdfs"
+
+    id = Column(Integer, primary_key=True)
+
+    session_id = Column(
+        Integer,
+        ForeignKey("chat_sessions.id"),
+        nullable=False,
+    )
+
+    pdf_name = Column(String, nullable=False)
+
+    pdf_hash = Column(String, nullable=False)
+
+    session = relationship("ChatSession", back_populates="pdfs")
 
 
 class ChatMessage(Base):
@@ -64,19 +86,33 @@ class ChatMessage(Base):
 # ----------------------------
 
 
-def create_chat_session(pdf_name=None, pdf_hash=None):
+def create_chat_session(pdf_names, pdf_hashes):
     db = SessionLocal()
 
-    chat = ChatSession(
-        title=pdf_name or "New Chat", pdf_name=pdf_name, pdf_hash=pdf_hash
-    )
+    # Create the chat session
+    chat = ChatSession(title="New Chat")
 
     db.add(chat)
     db.commit()
     db.refresh(chat)
+
+    # Add all PDFs linked to this session
+    for pdf_name, pdf_hash in zip(pdf_names, pdf_hashes):
+        session_pdf = SessionPDF(
+            session_id=chat.id,
+            pdf_name=pdf_name,
+            pdf_hash=pdf_hash,
+        )
+
+        db.add(session_pdf)
+
+    db.commit()
+
+    chat_id = chat.id  # Save before closing
+
     db.close()
 
-    return chat.id
+    return chat_id
 
 
 def save_message(session_id, role, content):
@@ -109,7 +145,12 @@ def get_all_sessions():
 
     db = SessionLocal()
 
-    sessions = db.query(ChatSession).order_by(ChatSession.created_at.desc()).all()
+    sessions = (
+        db.query(ChatSession)
+        .options(joinedload(ChatSession.pdfs))
+        .order_by(ChatSession.created_at.desc())
+        .all()
+    )
 
     db.close()
 
@@ -135,17 +176,22 @@ def delete_chat(session_id):
     db = SessionLocal()
 
     try:
-        chat = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+        chat = (
+            db.query(ChatSession)
+            .options(joinedload(ChatSession.pdfs))
+            .filter(ChatSession.id == session_id)
+            .first()
+        )
 
-        if chat:
-            pdf_hash = chat.pdf_hash
+        if not chat:
+            return []
 
-            db.delete(chat)
-            db.commit()
+        pdf_hashes = [pdf.pdf_hash for pdf in chat.pdfs]
 
-            return pdf_hash
+        db.delete(chat)
+        db.commit()
 
-        return None
+        return pdf_hashes
 
     finally:
         db.close()
@@ -156,7 +202,7 @@ def is_pdf_hash_used(pdf_hash):
     db = SessionLocal()
 
     try:
-        count = db.query(ChatSession).filter(ChatSession.pdf_hash == pdf_hash).count()
+        count = db.query(ChatSession).filter(SessionPDF.pdf_hash == pdf_hash).count()
 
         return count > 0
 

@@ -36,20 +36,6 @@ if "chatbot" not in st.session_state:
 
 chatbot = st.session_state.chatbot
 
-# if (
-#     st.session_state.get("selected_pdf_hash")
-#     and chatbot.retrieval_chain is None
-# ):
-#     chatbot.load_vectorstore(
-#         st.session_state.selected_pdf_hash
-#     )
-#     st.session_state.pdf_processed = True
-
-
-# minimal state (ONLY what is unavoidable in Streamlit)
-# if "chat_session_id" not in st.session_state:
-#     st.session_state.chat_session_id = create_chat_session()
-
 
 # ---------------- Session State ----------------
 
@@ -87,8 +73,10 @@ with st.sidebar:
         with col1:
             if st.button(session.title, key=f"chat_{session.id}"):
                 st.session_state.chat_session_id = session.id
-                st.session_state.selected_pdf_hashes = session.pdf_hash
-                st.session_state.current_pdf = session.pdf_name
+                st.session_state.selected_pdf_hashes = [
+                    pdf.pdf_hash for pdf in session.pdfs
+                ]
+                st.session_state.current_pdf = [pdf.pdf_name for pdf in session.pdfs]
                 st.session_state.pdf_processed = True
 
                 st.rerun()
@@ -105,7 +93,7 @@ with st.sidebar:
 
             with confirm_col1:
                 if st.button("Delete", key=f"confirm_{session.id}"):
-                    pdf_hashes = session.pdf_hashes
+                    pdf_hashes = [pdf.pdf_hash for pdf in session.pdfs]
                     session_id = session.id
 
                     delete_chat(session_id)
@@ -144,7 +132,7 @@ if uploaded_files:
     uploaded_pdf_names = [file.name for file in uploaded_files]
     # New upload = new chat
     if uploaded_pdf_names != st.session_state.current_pdf:
-        st.session_state.current_pdf = uploaded_files.names
+        st.session_state.current_pdf = uploaded_pdf_names
         st.session_state.pdf_processed = False
         st.session_state.chat_session_id = None
         st.session_state.selected_pdf_hashes = None
@@ -160,9 +148,6 @@ if uploaded_files:
 
             file_paths.append(file_path)
 
-        # with st.spinner("Processing PDF..."):
-        #     pdf_hash = chatbot.process_pdf(file_path)
-
         result = chatbot.process_pdfs(file_paths)
 
         # st.session_state.selected_pdf_hash = pdf_hash
@@ -170,14 +155,16 @@ if uploaded_files:
         st.session_state.pdf_hashes = result["pdf_hashes"]
         st.session_state.pdf_names = result["pdf_names"]
 
-        # if st.session_state.chat_session_id is None:
-        #     st.session_state.chat_session_id = create_chat_session(
-        #         uploaded_file.names,
-        #         pdf_hash,
-        #     )
+        st.session_state.chat_session_id = create_chat_session(
+            result["pdf_names"],
+            result["pdf_hashes"],
+        )
+
+        st.session_state.selected_pdf_hashes = result["pdf_hashes"]
 
         st.session_state.pdf_processed = True
-        st.success(f"{len(uploaded_files)} PDFs processed successfully!")
+        # st.success(f"{len(uploaded_files)} PDFs processed successfully!")
+        st.rerun()
 # --------------------------------------
 
 
@@ -207,17 +194,6 @@ if question:
     # show user message
     with st.chat_message("user"):
         st.write(question)
-
-    # get chat history from DB
-    # db_messages = get_messages(st.session_state.chat_session_id)
-
-    # # convert DB → messages (IMPORTANT for context)
-    # chat_history = []
-    # for msg in db_messages:
-    #     if msg.role == "user":
-    #         chat_history.append(HumanMessage(content=msg.content))
-    #     else:
-    #         chat_history.append(AIMessage(content=msg.content))
 
     # generate answer
     with st.spinner("Thinking..."):
